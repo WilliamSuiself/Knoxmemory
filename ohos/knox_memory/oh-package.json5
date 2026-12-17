@@ -1,0 +1,10 @@
+{
+  "modelVersion": "6.1.1",
+  "description": "Bern - HarmonyOS NEXT native port of the Knox memory pet",
+  "dependencies": {},
+  "devDependencies": {
+    "@ohos/hypium": "1.0.21",
+    "@ohos/hvigor-ohos-plugin": "6.24.5",
+    "@ohos/hvigor": "6.24.5"
+  }
+}

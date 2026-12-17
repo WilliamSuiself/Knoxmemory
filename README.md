@@ -2,6 +2,7 @@
 
 Bern is a Bernese mountain dog butler who remembers things for you and your family. Flutter app (Android + Web) built on the
 Knox memory API: `knox/knox-ms` chat, `memory/remember`, `lexical-search`, shared Spaces, conflicts, reminders and `calls/explain`.
+A native HarmonyOS NEXT port with the same feature set lives in `ohos/knox_memory` (see `ohos/README.md`).
 
 ## Run
 
@@ -9,6 +10,7 @@ Knox memory API: `knox/knox-ms` chat, `memory/remember`, `lexical-search`, share
 2. Android: `flutter run --dart-define-from-file=env.json`
 3. Web: `flutter build web --release --dart-define-from-file=env.json && python3 tool/serve_web.py 8080`
    (the proxy is needed because api.knox.chat rejects browser origins via CORS).
+4. HarmonyOS: see `ohos/README.md` (build verified with `hvigorw assembleHap`; open in DevEco Studio to sign and run).
 
 ## Useful
 

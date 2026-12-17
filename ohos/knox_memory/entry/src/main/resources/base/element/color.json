@@ -1,0 +1,13 @@
+{
+  "color": [
+    { "name": "start_window_background", "value": "#FFF8E6" },
+    { "name": "app_background", "value": "#FFF8E6" },
+    { "name": "card_surface", "value": "#FFFFFF" },
+    { "name": "mine_bubble", "value": "#FFD98A" },
+    { "name": "accent", "value": "#E8A33D" },
+    { "name": "text_primary", "value": "#2B2015" },
+    { "name": "text_secondary", "value": "#8A7A63" },
+    { "name": "text_muted", "value": "#AFA48F" },
+    { "name": "danger", "value": "#C1573A" }
+  ]
+}
