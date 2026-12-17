@@ -66,13 +66,13 @@ class KnoxClient {
     return [];
   }
 
-  Future<ChatReply> chat(List<Map<String, String>> messages, {required String sessionId, double temperature = 0.8}) async {
+  Future<ChatReply> chat(List<Map<String, String>> messages, {required String sessionId, String? projectId, double temperature = 0.8}) async {
     final r = await _req('POST', '/v1/chat/completions', body: {
       'model': 'knox/knox-ms',
       'messages': messages,
       'temperature': temperature,
       'stream': false,
-      'metadata': {'session_id': sessionId, 'memory_mode': 'full', 'extract_knowledge': true},
+      'metadata': {'session_id': sessionId, 'memory_mode': 'full', 'extract_knowledge': true, if (projectId != null) 'project_id': projectId},
     });
     final m = r as Map;
     final text = (m['choices'] as List?)?.firstOrNull?['message']?['content'] ?? '';
@@ -92,19 +92,23 @@ class KnoxClient {
   Future<List<Map<String, dynamic>>> search(String query, {int limit = 20}) async =>
       _list(await _req('POST', '/api/knox-ms/memory/lexical-search', body: {'query': query, 'limit': limit}));
 
-  Future<void> forget(Object id) => _req('DELETE', '/api/knox-ms/memory/$id');
+  Future<void> forget(Object id, {int? spaceId}) => _req('DELETE', '/api/knox-ms/memory/$id', query: {if (spaceId != null) 'space_id': spaceId});
 
   Future<dynamic> explain(String callId) => _req('GET', '/api/knox-ms/calls/$callId/explain');
 
-  Future<List<Map<String, dynamic>>> conflicts() async => _list(await _req('GET', '/api/knox-ms/memory/conflicts'));
+  Future<List<Map<String, dynamic>>> conflicts({int? spaceId}) async =>
+      _list(await _req('GET', '/api/knox-ms/memory/conflicts', query: {if (spaceId != null) 'space_id': spaceId}));
 
-  Future<void> resolveConflict(Object id, String resolution) =>
-      _req('POST', '/api/knox-ms/memory/conflicts/$id/resolve', body: {'resolution': resolution});
+  Future<void> resolveConflict(Object id, String action, {int? spaceId}) =>
+      _req('POST', '/api/knox-ms/memory/conflicts/$id/resolve', body: {'action': action}, query: {if (spaceId != null) 'space_id': spaceId});
+
+  Future<List<Map<String, dynamic>>> memories({int? spaceId, int limit = 100}) async => _list(await _req('GET', '/api/knox-ms/memory',
+      query: {'level': 'long_term', 'limit': limit, if (spaceId != null) 'space_id': spaceId}));
 
   Future<List<Map<String, dynamic>>> spaces() async => _list(await _req('GET', '/api/knox-ms/spaces'));
 
-  Future<Map<String, dynamic>> createSpace(String name) async =>
-      Map<String, dynamic>.from(await _req('POST', '/api/knox-ms/spaces', body: {'name': name, 'kind': 'team'}));
+  Future<Map<String, dynamic>> createSpace(String name, String projectId) async =>
+      Map<String, dynamic>.from(await _req('POST', '/api/knox-ms/spaces', body: {'name': name, 'kind': 'project', 'project_id': projectId}));
 
   Future<Map<String, dynamic>> space(int id) async => Map<String, dynamic>.from(await _req('GET', '/api/knox-ms/spaces/$id'));
 

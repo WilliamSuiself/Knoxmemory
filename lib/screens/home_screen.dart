@@ -12,9 +12,13 @@ class Msg {
   final ChatReply? reply;
 }
 
-const _persona = 'You are Bern, a Bernese mountain dog butler in a tuxedo, the shared memory pet of a family. '
-    'Be warm and concise, with an occasional woof. Answer family facts only from memory; if you do not remember, say so honestly and never make things up. '
-    'Say who told you, when the memory records it. Always reply in English.';
+String _persona(String name, String? context) => 'You are Bern, a Bernese mountain dog butler in a tuxedo, the shared memory pet of a family and its teams. '
+    'Be warm and concise, with an occasional woof. Answer only from memory; if you do not remember, say so honestly and never make things up. '
+    'The person talking to you right now is ${name.isEmpty ? 'the user' : name}. "I", "me" and "my" always refer to ${name.isEmpty ? 'the user' : name}. '
+    '${context == null ? '' : 'The current context is "$context"; only use shared memories of this context. '}'
+    'Memories written like "Anna said: ..." are statements by that person. Never attribute them to the person talking to you unless the name matches. '
+    'When an answer comes from a statement by someone else, say who said it. If different people say different things about the same topic, '
+    'report each version with the speaker name instead of merging them. Always reply in English.';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -27,7 +31,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   final _scroll = ScrollController();
   final _msgs = <Msg>[];
   bool _teach = false;
+  bool _toPrivate = false;
+  bool _askedName = false;
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _askName());
+  }
+
+  Future<void> _askName() async {
+    if (_askedName || ref.read(settingsProvider).name.isNotEmpty || !mounted) return;
+    _askedName = true;
+    final c = TextEditingController();
+    final n = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (d) => AlertDialog(
+        title: const Text('What should Bern call you?'),
+        content: TextField(controller: c, autofocus: true, decoration: const InputDecoration(hintText: 'Your name, e.g. Leo')),
+        actions: [FilledButton(onPressed: () => Navigator.pop(d, c.text.trim()), child: const Text('OK'))],
+      ),
+    );
+    if (n != null && n.isNotEmpty) ref.read(settingsProvider.notifier).setName(n);
+  }
 
   void _toast(String s) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
 
@@ -37,6 +65,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (text.isEmpty || client == null || _busy) return;
     final pet = ref.read(petProvider.notifier);
     final s = ref.read(settingsProvider);
+    final ctx = ref.read(activeSpaceProvider);
     _c.clear();
     setState(() {
       _msgs.add(Msg(true, text));
@@ -45,19 +74,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     try {
       if (_teach) {
         pet.hold(PetMood.noting, 'Writing it down...');
-        final r = await client.remember(text, spaceId: s.spaceId);
+        final shared = !_toPrivate && s.spaceId != null;
+        final who = s.name.isEmpty ? 'Someone' : s.name;
+        final r = await client.remember(shared ? '$who said: $text' : text, spaceId: shared ? s.spaceId : null);
         final action = r['action'] ?? r['write_action'];
-        final where = s.spaceId == null ? 'private memory' : 'family shared memory';
+        final where = shared ? '"${ref.read(activeSpaceProvider)?['name'] ?? 'shared space'}"' : 'my private memory';
         final contested = r['contested'];
-        setState(() => _msgs.add(Msg(false, 'Got it (saved to $where${action != null ? ' · $action' : ''}).${contested is List && contested.isNotEmpty ? '\nThis differs from what another family member said. I put both in Memory > Conflicts for you to decide.' : ''}')));
+        setState(() => _msgs.add(Msg(false, 'Got it (saved to $where${action != null ? ' · $action' : ''}).${contested is List && contested.isNotEmpty ? '\nThis differs from what another member said. I put both in Memory > Conflicts so the admin can decide.' : ''}')));
         pet.flash(PetMood.checking, bubble: 'Woof! Saved to $where.', seconds: 2);
       } else {
         pet.hold(PetMood.thinking, 'Let me think...');
         final history = _msgs.where((m) => m.text.isNotEmpty).toList().reversed.take(8).toList().reversed;
         final r = await client.chat([
-          {'role': 'system', 'content': _persona},
+          {'role': 'system', 'content': _persona(s.name, ctx?['name'] as String?)},
           for (final m in history) {'role': m.mine ? 'user' : 'assistant', 'content': m.text},
-        ], sessionId: s.sessionId);
+        ], sessionId: '${s.sessionId}-${s.spaceId ?? 'private'}', projectId: ctx?['project_id'] as String?);
         setState(() => _msgs.add(Msg(false, r.text, reply: r)));
         pet.flash(r.injected.isNotEmpty ? PetMood.reading : PetMood.standing, bubble: r.text, seconds: 2);
       }
@@ -70,6 +101,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
       });
     }
+  }
+
+  Future<void> _pickContext() async {
+    final spaces = ref.read(spacesProvider).value ?? const [];
+    final cur = ref.read(settingsProvider).spaceId;
+    await showModalBottomSheet(
+      context: context,
+      builder: (c) => SafeArea(
+        child: ListView(shrinkWrap: true, children: [
+          const Padding(padding: EdgeInsets.all(16), child: Text('Switch context', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18))),
+          ListTile(leading: const Icon(Icons.lock), title: const Text('Private memory only'), selected: cur == null, onTap: () {
+            ref.read(settingsProvider.notifier).setSpace(null);
+            Navigator.pop(c);
+          }),
+          for (final sp in spaces)
+            ListTile(leading: const Icon(Icons.groups), title: Text('${sp['name']}'), subtitle: Text('${sp['role'] ?? ''}'), selected: idOf(sp) == cur, onTap: () {
+              ref.read(settingsProvider.notifier).setSpace(idOf(sp));
+              Navigator.pop(c);
+            }),
+        ]),
+      ),
+    );
+    ref.read(petProvider.notifier).say(ref.read(settingsProvider).spaceId == null ? 'Just us two now: only your private memory.' : 'Switched to "${ref.read(activeSpaceProvider)?['name']}". Only this context is shared.');
   }
 
   Future<void> _why(ChatReply r) async {
@@ -115,7 +169,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
         child: Row(children: [
-          Chip(avatar: Icon(space == null ? Icons.lock : Icons.groups, size: 16), label: Text(space == null ? 'Private memory' : 'Family space #$space')),
+          ActionChip(
+            avatar: Icon(space == null ? Icons.lock : Icons.groups, size: 16),
+            label: Text(space == null ? 'Private memory' : '${ref.watch(activeSpaceProvider)?['name'] ?? 'Space #$space'}'),
+            onPressed: _pickContext,
+          ),
+          if (ref.watch(settingsProvider.select((s) => s.name)).isNotEmpty) Padding(padding: const EdgeInsets.only(left: 8), child: Text('as ${ref.watch(settingsProvider).name}', style: const TextStyle(fontSize: 12))),
           const Spacer(),
           IconButton(
             tooltip: 'Change API key',
@@ -171,6 +230,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           },
         ),
       ),
+      if (_teach && space != null)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(children: [
+            const Text('Save to: '),
+            ChoiceChip(label: Text('${ref.watch(activeSpaceProvider)?['name'] ?? 'Space'}'), selected: !_toPrivate, onSelected: (_) => setState(() => _toPrivate = false)),
+            const SizedBox(width: 8),
+            ChoiceChip(label: const Text('Just me'), selected: _toPrivate, onSelected: (_) => setState(() => _toPrivate = true)),
+          ]),
+        ),
       Padding(
         padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
         child: Row(children: [

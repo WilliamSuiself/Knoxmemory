@@ -14,7 +14,7 @@ class MemoryScreen extends StatelessWidget {
   Widget build(BuildContext context) => const DefaultTabController(
         length: 3,
         child: Column(children: [
-          TabBar(tabs: [Tab(text: 'Search'), Tab(text: 'Conflicts'), Tab(text: 'Reminders')]),
+          TabBar(tabs: [Tab(text: 'Memories'), Tab(text: 'Conflicts'), Tab(text: 'Reminders')]),
           Expanded(child: TabBarView(children: [_SearchTab(), _ConflictTab(), _ReminderTab()])),
         ]),
       );
@@ -33,21 +33,31 @@ class _SearchTab extends ConsumerStatefulWidget {
 class _SearchTabState extends ConsumerState<_SearchTab> with _Toast, AutomaticKeepAliveClientMixin {
   final _c = TextEditingController();
   List<Map<String, dynamic>> _items = [];
+  Map<int, String> _authors = {};
+  int? _scope;
+  bool _scopeInit = false;
   bool _loading = false;
 
   @override
   bool get wantKeepAlive => true;
 
-  Future<void> _search() async {
+  Future<void> _load() async {
     final client = ref.read(clientProvider);
-    if (client == null || _c.text.trim().isEmpty) return;
-    final pet = ref.read(petProvider.notifier);
+    if (client == null) return;
     setState(() => _loading = true);
-    pet.hold(PetMood.reading, 'Digging through memories...');
     try {
-      final r = await client.search(_c.text.trim());
-      setState(() => _items = r);
-      pet.flash(PetMood.standing, bubble: r.isEmpty ? 'Woof, I found nothing related.' : 'Found ${r.length}!', seconds: 1);
+      final r = await client.memories(spaceId: _scope);
+      var authors = <int, String>{};
+      if (_scope != null) {
+        final d = await client.space(_scope!);
+        for (final m in (d['members'] as List? ?? const [])) {
+          if (m is Map && m['user_id'] is int) authors[m['user_id'] as int] = '${m['username']}';
+        }
+      }
+      if (mounted) setState(() {
+        _items = r;
+        _authors = authors;
+      });
     } on KnoxException catch (e) {
       toast(e.message);
     } finally {
@@ -56,7 +66,6 @@ class _SearchTabState extends ConsumerState<_SearchTab> with _Toast, AutomaticKe
   }
 
   Future<void> _forget(Map<String, dynamic> m) async {
-    final id = m['memory_id'] ?? m['id'];
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
@@ -67,7 +76,7 @@ class _SearchTabState extends ConsumerState<_SearchTab> with _Toast, AutomaticKe
     );
     if (ok != true) return;
     try {
-      await ref.read(clientProvider)!.forget(id);
+      await ref.read(clientProvider)!.forget(m['id'], spaceId: _scope);
       setState(() => _items.remove(m));
       ref.read(petProvider.notifier).flash(PetMood.noting, bubble: 'Okay, it is forgotten.', seconds: 2);
     } on KnoxException catch (e) {
@@ -78,37 +87,59 @@ class _SearchTabState extends ConsumerState<_SearchTab> with _Toast, AutomaticKe
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    final spaces = ref.watch(spacesProvider).value ?? const [];
+    if (!_scopeInit) {
+      _scopeInit = true;
+      _scope = ref.read(settingsProvider).spaceId;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    }
+    final q = _c.text.trim().toLowerCase();
+    final shown = q.isEmpty ? _items : _items.where((m) => textOf(m).toLowerCase().contains(q)).toList();
     return Column(children: [
+      SizedBox(
+        height: 52,
+        child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), children: [
+          Padding(padding: const EdgeInsets.only(right: 8, top: 8), child: ChoiceChip(avatar: const Icon(Icons.lock, size: 16), label: const Text('Private'), selected: _scope == null, onSelected: (_) {
+            _scope = null;
+            _load();
+          })),
+          for (final sp in spaces)
+            Padding(padding: const EdgeInsets.only(right: 8, top: 8), child: ChoiceChip(avatar: const Icon(Icons.groups, size: 16), label: Text('${sp['name']}'), selected: _scope == idOf(sp), onSelected: (_) {
+              _scope = idOf(sp);
+              _load();
+            })),
+        ]),
+      ),
       Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
         child: TextField(
           controller: _c,
-          onSubmitted: (_) => _search(),
+          onChanged: (_) => setState(() {}),
           decoration: InputDecoration(
             filled: true,
             fillColor: Colors.white,
-            hintText: 'Search the whole family\'s memory...',
+            hintText: 'Filter memories...',
             prefixIcon: const Icon(Icons.search),
-            suffixIcon: IconButton(icon: const Icon(Icons.arrow_forward), onPressed: _search),
+            suffixIcon: IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
           ),
         ),
       ),
       if (_loading) const LinearProgressIndicator(),
       Expanded(
-        child: _items.isEmpty
-            ? const Center(child: Text('Type a keyword and see what Bern remembers'))
+        child: shown.isEmpty
+            ? const Center(child: Text('Nothing remembered here yet'))
             : ListView.builder(
-                itemCount: _items.length,
+                itemCount: shown.length,
                 itemBuilder: (_, i) {
-                  final m = _items[i];
-                  final shared = m['space'] != null || m['space_id'] != null;
+                  final m = shown[i];
+                  final author = _authors[m['author_id']];
                   return Card(
                     margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                     child: ListTile(
-                      leading: Icon(shared ? Icons.groups : Icons.lock_outline),
+                      leading: Icon(_scope == null ? Icons.lock_outline : Icons.groups),
                       title: Text(textOf(m)),
-                      subtitle: Text([if (m['space'] != null) '${m['space']}', if (m['category'] != null) '${m['category']}', if (m['valid_from'] != null) '${m['valid_from']}'.split('T').first].join(' · ')),
+                      subtitle: Text([if (author != null) 'by $author', if (m['category'] != null) '${m['category']}', if (m['valid_from'] != null) '${m['valid_from']}'.split('T').first].join(' · ')),
                       trailing: IconButton(icon: const Icon(Icons.delete_outline), onPressed: () => _forget(m)),
                     ),
                   );
@@ -133,14 +164,30 @@ class _ConflictTabState extends ConsumerState<_ConflictTab> with _Toast, Automat
   @override
   void initState() {
     super.initState();
-    _reload();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reload());
   }
 
-  void _reload() => setState(() => _f = ref.read(clientProvider)?.conflicts() ?? Future.value([]));
+  Future<List<Map<String, dynamic>>> _fetch() async {
+    final client = ref.read(clientProvider);
+    if (client == null) return [];
+    final spaces = await ref.read(spacesProvider.future);
+    final out = <Map<String, dynamic>>[];
+    for (final c in await client.conflicts()) {
+      out.add({...c, '_scope': 'Private', '_space': null});
+    }
+    for (final sp in spaces) {
+      for (final c in await client.conflicts(spaceId: idOf(sp))) {
+        out.add({...c, '_scope': '${sp['name']}', '_space': idOf(sp), '_admin': sp['role'] == 'admin'});
+      }
+    }
+    return out;
+  }
+
+  void _reload() => setState(() => _f = _fetch());
 
   Future<void> _resolve(Map<String, dynamic> c, String how) async {
     try {
-      await ref.read(clientProvider)!.resolveConflict(c['id'], how);
+      await ref.read(clientProvider)!.resolveConflict(c['id'], how, spaceId: c['_space'] as int?);
       ref.read(petProvider.notifier).flash(PetMood.checking, bubble: 'Done, updated as you decided.', seconds: 2);
       _reload();
     } on KnoxException catch (e) {
@@ -148,14 +195,7 @@ class _ConflictTabState extends ConsumerState<_ConflictTab> with _Toast, Automat
     }
   }
 
-  String _side(Map<String, dynamic> c, List<String> keys) {
-    for (final k in keys) {
-      final v = c[k];
-      if (v is Map) return textOf(Map<String, dynamic>.from(v));
-      if (v is String) return v;
-    }
-    return '';
-  }
+  Map<String, dynamic> _side(Map<String, dynamic> c, String k) => c[k] is Map ? Map<String, dynamic>.from(c[k]) : {};
 
   @override
   Widget build(BuildContext context) {
@@ -169,29 +209,29 @@ class _ConflictTabState extends ConsumerState<_ConflictTab> with _Toast, Automat
           if (snap.hasError) return ListView(children: [Padding(padding: const EdgeInsets.all(24), child: Text('${snap.error}'))]);
           final items = snap.data ?? [];
           if (items.isEmpty) return ListView(children: const [SizedBox(height: 120), Center(child: Text('No contradicting memories 🎉'))]);
-          return ListView(
-            children: [
-              for (final c in items)
-                Card(
-                  margin: const EdgeInsets.all(12),
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      const Text('These two statements seem to disagree:', style: TextStyle(fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 6),
-                      Text('Old: ${_side(c, const ['older', 'old', 'a', 'existing', 'older_content'])}'),
-                      Text('New: ${_side(c, const ['newer', 'new', 'b', 'incoming', 'newer_content'])}'),
-                      const SizedBox(height: 8),
-                      Row(children: [
-                        FilledButton(onPressed: () => _resolve(c, 'supersede'), child: const Text('Newer wins')),
-                        const SizedBox(width: 8),
+          return ListView(children: [
+            for (final c in items)
+              Card(
+                margin: const EdgeInsets.all(12),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('${c['_scope']}: these two statements seem to disagree', style: const TextStyle(fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 6),
+                    Text('Earlier: ${textOf(_side(c, 'older'))}'),
+                    Text('Later:   ${textOf(_side(c, 'newer'))}'),
+                    const SizedBox(height: 8),
+                    if (c['_space'] != null && c['_admin'] != true)
+                      const Text('Only a space admin can settle this.', style: TextStyle(fontStyle: FontStyle.italic))
+                    else
+                      Wrap(spacing: 8, children: [
+                        FilledButton(onPressed: () => _resolve(c, 'supersede'), child: const Text('Later one wins')),
                         OutlinedButton(onPressed: () => _resolve(c, 'keep_both'), child: const Text('Keep both')),
                       ]),
-                    ]),
-                  ),
+                  ]),
                 ),
-            ],
-          );
+              ),
+          ]);
         },
       ),
     );

@@ -18,10 +18,18 @@ await page.goto(url, { waitUntil: 'networkidle' });
 await page.waitForTimeout(2500);
 await page.evaluate(() => document.querySelector('flt-semantics-placeholder')?.click());
 await page.waitForTimeout(1000);
+await page.screenshot({ path: out('0_name') });
+const nameBox = page.locator('[data-semantics-role="text-field"]:not([disabled])').first();
+if (await nameBox.count()) {
+  await nameBox.click();
+  await page.keyboard.type('Maya', { delay: 15 });
+  await page.getByRole('button', { name: 'OK' }).click().catch(() => page.keyboard.press('Enter'));
+  await page.waitForTimeout(1000);
+}
 await page.screenshot({ path: out('1_home') });
 
 async function say(text) {
-  const box = page.locator('textarea:not([disabled]), input:not([disabled])').first();
+  const box = page.locator('[data-semantics-role="text-field"]:not([disabled])').first();
   await box.click();
   await page.waitForTimeout(500);
   await page.keyboard.type(text, { delay: 15 });
