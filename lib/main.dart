@@ -44,6 +44,7 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
   Timer? _timer;
   Set<Object>? _seen;
   int? _seenScope = -2;
+  DateTime _since = DateTime.now().toUtc();
 
   @override
   void initState() {
@@ -81,6 +82,14 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
       }
       _seen = ids;
       _seenScope = scope;
+      final from = _since;
+      _since = DateTime.now().toUtc().subtract(const Duration(seconds: 2));
+      final ch = await client.changes(from);
+      final changed = (ch['changed'] as List? ?? const []).whereType<Map>().toList();
+      if (changed.isNotEmpty && DateTime.now().difference(lastWrite).inSeconds > 25) {
+        String t(Object? m) => '${(m as Map?)?['content'] ?? ''}';
+        ref.read(petProvider.notifier).flash(PetMood.notified, bubble: 'Updated: "${t(changed.first['before'])}" is now "${t(changed.first['after'])}"', seconds: 6);
+      }
     } on KnoxException {
       // ignore transient sync errors
     }

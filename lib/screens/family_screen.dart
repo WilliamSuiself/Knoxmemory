@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:share_plus/share_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/contexts.dart';
@@ -28,22 +30,83 @@ class _FamilyScreenState extends ConsumerState<FamilyScreen> {
     );
   }
 
-  Future<void> _invite(int spaceId) async {
-    final u = await _ask('Invite someone', 'Their Knox username');
-    if (u == null || u.isEmpty || !mounted) return;
-    final role = await showDialog<String>(
+  Future<void> _invite(Map<String, dynamic> space) async {
+    final id = idOf(space)!;
+    final name = '${space['name']}';
+    final choice = await showModalBottomSheet<String>(
       context: context,
-      builder: (d) => SimpleDialog(title: Text('Role for $u'), children: [
-        SimpleDialogOption(onPressed: () => Navigator.pop(d, 'writer'), child: const Text('Writer: can add memories (default)')),
-        SimpleDialogOption(onPressed: () => Navigator.pop(d, 'reader'), child: const Text('Reader: can only read')),
-        SimpleDialogOption(onPressed: () => Navigator.pop(d, 'admin'), child: const Text('Admin: can manage members and settle conflicts')),
-      ]),
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(leading: const Icon(Icons.share), title: const Text('Share invite card'), subtitle: const Text('Send instructions so they can request to join'), onTap: () => Navigator.pop(c, 'share')),
+          ListTile(leading: const Icon(Icons.person_add), title: const Text('Add a member'), subtitle: const Text('Paste their join request or Knox ID'), onTap: () => Navigator.pop(c, 'add')),
+        ]),
+      ),
     );
-    if (role == null) return;
+    if (choice == 'share') {
+      SharePlus.instance.share(ShareParams(text: 'You are invited to my Bern context "$name"!\n\n'
+          '1. Install Bern (Android / web) and enter your Knox API key.\n'
+          '2. Open the Family tab and tap "My join request".\n'
+          '3. Send the request back to me.\n\n'
+          'Once I add you, Bern will share the "$name" memory with you on every device.'));
+    } else if (choice == 'add') {
+      _addMember(id, name);
+    }
+  }
+
+  Future<void> _addMember(int spaceId, String name) async {
+    final c = TextEditingController();
+    var role = 'writer';
+    final input = await showDialog<String>(
+      context: context,
+      builder: (d) => StatefulBuilder(
+        builder: (d, set) => AlertDialog(
+          title: Text('Add member to "$name"'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(controller: c, autofocus: true, decoration: const InputDecoration(hintText: 'Knox ID, username, or pasted join request')),
+            const SizedBox(height: 12),
+            Wrap(spacing: 8, children: [
+              for (final r in const ['writer', 'reader', 'admin'])
+                ChoiceChip(label: Text(r), selected: role == r, onSelected: (_) => set(() => role = r)),
+            ]),
+          ]),
+          actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(d, c.text), child: const Text('Add'))],
+        ),
+      ),
+    );
+    if (input == null || input.trim().isEmpty) return;
+    final idMatch = RegExp(r'\b\d{2,}\b').firstMatch(input);
+    final username = idMatch == null ? RegExp(r'@?([\w.\-]{2,})').firstMatch(input)?.group(1) : null;
     try {
-      await ref.read(clientProvider)!.addMember(spaceId, u, role);
+      await ref.read(clientProvider)!.addMember(spaceId, userId: idMatch == null ? null : int.parse(idMatch.group(0)!), username: idMatch == null ? username : null, role: role);
       ref.invalidate(membersProvider(spaceId));
-      ref.read(petProvider.notifier).flash(PetMood.notified, bubble: '$u joined as $role! Woof!', seconds: 4);
+      ref.read(petProvider.notifier).flash(PetMood.notified, bubble: '${username ?? 'User #${idMatch!.group(0)}'} joined as $role! Woof!', seconds: 4);
+    } on KnoxException catch (e) {
+      _toast(e.message);
+    }
+  }
+
+  Future<void> _joinRequest() async {
+    final client = ref.read(clientProvider);
+    if (client == null) return;
+    try {
+      final uid = await client.myUserId();
+      final name = ref.read(settingsProvider).name;
+      final msg = 'Join request for Bern: my Knox ID is $uid${name.isEmpty ? '' : ' (name: $name)'}. Please invite me to your shared context.';
+      await showDialog(
+        context: context,
+        builder: (d) => AlertDialog(
+          title: const Text('My join request'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text('Send this to the context owner (e.g. via WeChat):'),
+            const SizedBox(height: 8),
+            Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: const Color(0xFFFFF3D6), borderRadius: BorderRadius.circular(8)), child: SelectableText(msg)),
+          ]),
+          actions: [
+            TextButton.icon(onPressed: () => Clipboard.setData(ClipboardData(text: msg)), icon: const Icon(Icons.copy), label: const Text('Copy')),
+            FilledButton.icon(onPressed: () => SharePlus.instance.share(ShareParams(text: msg)), icon: const Icon(Icons.share), label: const Text('Share')),
+          ],
+        ),
+      );
     } on KnoxException catch (e) {
       _toast(e.message);
     }
@@ -74,6 +137,13 @@ class _FamilyScreenState extends ConsumerState<FamilyScreen> {
                 if (n != null && n.isNotEmpty) ref.read(settingsProvider.notifier).setName(n);
               },
             ),
+            ListTile(
+              leading: const Icon(Icons.vpn_key_outlined),
+              title: const Text('My join request'),
+              subtitle: const Text('Someone invited you? Send them your Knox ID'),
+              trailing: const Icon(Icons.share),
+              onTap: _joinRequest,
+            ),
             Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 4), child: Text('Contexts', style: Theme.of(context).textTheme.titleLarge)),
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 16),
@@ -98,7 +168,7 @@ class _FamilyScreenState extends ConsumerState<FamilyScreen> {
 class _SpaceTile extends ConsumerWidget {
   const _SpaceTile({required this.space, required this.onInvite});
   final Map<String, dynamic> space;
-  final void Function(int) onInvite;
+  final void Function(Map<String, dynamic>) onInvite;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -150,7 +220,7 @@ class _SpaceTile extends ConsumerWidget {
               ),
           ]),
         ),
-        if (isAdmin) Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: () => onInvite(id), icon: const Icon(Icons.person_add), label: const Text('Invite'))),
+        if (isAdmin) Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: () => onInvite(space), icon: const Icon(Icons.person_add), label: const Text('Invite'))),
       ]),
     );
   }

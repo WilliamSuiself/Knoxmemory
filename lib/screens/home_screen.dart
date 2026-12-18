@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/contexts.dart';
@@ -8,11 +9,19 @@ import '../pet/pet.dart';
 import 'new_context.dart';
 
 class Msg {
-  Msg(this.mine, this.text, {this.reply});
+  Msg(this.mine, this.text, {this.reply, this.learn = false});
   final bool mine;
   final String text;
   final ChatReply? reply;
+  final bool learn;
+  String? rating;
 }
+
+const _modes = {
+  'read_only': ('Clean', Icons.cleaning_services_outlined, 'Bern recalls but keeps nothing of this chat'),
+  'on': ('Learn', Icons.school_outlined, 'Bern recalls and remembers this chat; 👍/👎 teach it what helps'),
+  'off': ('Temporary', Icons.visibility_off_outlined, 'Nothing recalled, nothing kept'),
+};
 
 String _persona(String name, String? context, String tone) => 'You are Bern, a Bernese mountain dog butler in a tuxedo, the shared memory pet of a family and its teams. '
     'Be concise, with an occasional woof. $tone Answer only from memory; if you do not remember, say so honestly and never make things up. '
@@ -37,6 +46,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   bool _toPrivate = false;
   bool _askedName = false;
   bool _busy = false;
+  String _mode = 'read_only';
+  DateTime? _asOf;
 
   @override
   void initState() {
@@ -92,8 +103,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         final r = await client.chat([
           {'role': 'system', 'content': _persona(s.roleName, ctx?['name'] as String?, infoOf(ctx).tone)},
           for (final m in history) {'role': m.mine ? 'user' : 'assistant', 'content': m.text},
-        ], sessionId: '${s.sessionId}-${s.spaceId ?? 'private'}', projectId: ctx?['project_id'] as String?);
-        setState(() => msgs.add(Msg(false, r.text, reply: r)));
+        ], sessionId: '${s.sessionId}-${s.spaceId ?? 'private'}', projectId: ctx?['project_id'] as String?, memory: _mode, asOf: _asOf);
+        setState(() => msgs.add(Msg(false, r.text, reply: r, learn: _mode == 'on')));
         pet.flash(r.injected.isNotEmpty ? PetMood.reading : PetMood.standing, bubble: r.text, seconds: 2);
       }
     } on KnoxException catch (e) {
@@ -143,6 +154,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     } on KnoxException catch (e) {
       _toast(e.message);
     }
+  }
+
+  Future<void> _rate(Msg m, String signal) async {
+    final client = ref.read(clientProvider);
+    if (client == null || m.reply?.callId == null || m.rating != null) return;
+    try {
+      await client.outcome(m.reply!.callId!, signal);
+      setState(() => m.rating = signal);
+      ref.read(petProvider.notifier).flash(signal == 'thumbs_up' ? PetMood.checking : PetMood.noting,
+          bubble: signal == 'thumbs_up' ? 'Woof! I will remember that helped.' : 'Sorry! I will trust that memory less.', seconds: 2);
+    } on KnoxException catch (e) {
+      _toast(e.message);
+    }
+  }
+
+  Future<void> _pickAsOf() async {
+    final d = await showDatePicker(context: context, firstDate: DateTime(2024), lastDate: DateTime.now(), initialDate: _asOf ?? DateTime.now(), helpText: 'Ask Bern as of this day');
+    if (d != null) setState(() => _asOf = d);
   }
 
   Future<void> _why(ChatReply r) async {
@@ -264,6 +293,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       onTap: () => _saveNote(m),
                       child: const Padding(padding: EdgeInsets.only(top: 6), child: Text('📌 Save to this context', style: TextStyle(fontSize: 12, color: Colors.brown))),
                     ),
+                  if (m.learn && m.reply?.callId != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        for (final (sig, icon, done) in const [('thumbs_up', Icons.thumb_up_alt_outlined, Icons.thumb_up), ('thumbs_down', Icons.thumb_down_alt_outlined, Icons.thumb_down)])
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            iconSize: 18,
+                            tooltip: sig == 'thumbs_up' ? 'Helpful' : 'Wrong',
+                            icon: Icon(m.rating == sig ? done : icon, color: m.rating == sig ? Colors.brown : null),
+                            onPressed: m.rating == null ? () => _rate(m, sig) : null,
+                          ),
+                      ]),
+                    ),
                   if (m.reply != null && m.reply!.injected.isNotEmpty)
                     InkWell(
                       onTap: () => _why(m.reply!),
@@ -288,9 +331,32 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ChoiceChip(label: const Text('Just me'), selected: _toPrivate, onSelected: (_) => setState(() => _toPrivate = true)),
           ]),
         ),
+      if (_asOf != null || _mode != 'read_only')
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Wrap(spacing: 8, children: [
+            if (_mode != 'read_only') Chip(visualDensity: VisualDensity.compact, avatar: Icon(_modes[_mode]!.$2, size: 14), label: Text('${_modes[_mode]!.$1} mode', style: const TextStyle(fontSize: 11))),
+            if (_asOf != null)
+              InputChip(
+                visualDensity: VisualDensity.compact,
+                avatar: const Icon(Icons.history, size: 14),
+                label: Text('As of ${DateFormat('MMM d, y').format(_asOf!)}', style: const TextStyle(fontSize: 11)),
+                onDeleted: () => setState(() => _asOf = null),
+              ),
+          ]),
+        ),
       Padding(
         padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
         child: Row(children: [
+          PopupMenuButton<String>(
+            tooltip: 'Memory mode',
+            icon: Icon(_modes[_mode]!.$2),
+            onSelected: (v) => setState(() => _mode = v),
+            itemBuilder: (_) => [
+              for (final e in _modes.entries) PopupMenuItem(value: e.key, child: ListTile(dense: true, leading: Icon(e.value.$2), title: Text(e.value.$1), subtitle: Text(e.value.$3), selected: e.key == _mode)),
+            ],
+          ),
+          IconButton(tooltip: 'Ask as of a past date', icon: Icon(Icons.history, color: _asOf != null ? Colors.brown : null), onPressed: _pickAsOf),
           IconButton.filledTonal(
             tooltip: _teach ? 'Teach mode: on' : 'Teach mode: off',
             isSelected: _teach,

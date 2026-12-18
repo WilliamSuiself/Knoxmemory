@@ -68,13 +68,19 @@ class KnoxClient {
     return [];
   }
 
-  Future<ChatReply> chat(List<Map<String, String>> messages, {required String sessionId, String? projectId, double temperature = 0.8}) async {
+  Future<ChatReply> chat(List<Map<String, String>> messages, {required String sessionId, String? projectId, double temperature = 0.8, String memory = 'read_only', DateTime? asOf}) async {
     final r = await _req('POST', '/v1/chat/completions', body: {
       'model': 'knox/knox-ms',
       'messages': messages,
       'temperature': temperature,
       'stream': false,
-      'metadata': {'session_id': sessionId, 'memory_mode': 'full', 'extract_knowledge': true, if (projectId != null) 'project_id': projectId},
+      'metadata': {
+        'session_id': sessionId,
+        'memory': memory,
+        if (memory == 'on') 'extract_knowledge': true,
+        if (projectId != null) 'project_id': projectId,
+        if (asOf != null) 'as_of': '${asOf.year.toString().padLeft(4, '0')}-${asOf.month.toString().padLeft(2, '0')}-${asOf.day.toString().padLeft(2, '0')}',
+      },
     });
     final m = r as Map;
     final text = (m['choices'] as List?)?.firstOrNull?['message']?['content'] ?? '';
@@ -115,20 +121,51 @@ class KnoxClient {
 
   Future<Map<String, dynamic>> space(int id) async => Map<String, dynamic>.from(await _req('GET', '/api/knox-ms/spaces/$id'));
 
-  Future<void> addMember(int spaceId, String username, String role) =>
-      _req('POST', '/api/knox-ms/spaces/$spaceId/members', body: {'username': username, 'role': role});
+  Future<void> addMember(int spaceId, {String? username, int? userId, String role = 'writer'}) =>
+      _req('POST', '/api/knox-ms/spaces/$spaceId/members', body: {if (userId != null) 'user_id': userId else 'username': username, 'role': role});
+
+  Future<int?> myUserId() async {
+    final d = await _req('GET', '/api/knox-ms/stats');
+    return d is Map && d['user_id'] is int ? d['user_id'] as int : null;
+  }
 
   Future<void> removeMember(int spaceId, int userId) => _req('DELETE', '/api/knox-ms/spaces/$spaceId/members/$userId');
 
   Future<void> deleteSpace(int id) => _req('DELETE', '/api/knox-ms/spaces/$id');
 
-  Future<Map<String, dynamic>> addReminder(String content, DateTime at) async => Map<String, dynamic>.from(await _req(
+  Future<Map<String, dynamic>> addReminder(String content, {DateTime? at, String? topic, String? project}) async => Map<String, dynamic>.from(await _req(
       'POST', '/api/knox-ms/memory/reminders',
-      body: {'content': content, 'trigger': {'at': at.toUtc().toIso8601String()}}));
+      body: {
+        'content': content,
+        'trigger': {if (at != null) 'at': at.toUtc().toIso8601String() else if (topic != null) 'topic': topic else 'project': project},
+        if (project != null) 'project_id': project,
+      }));
 
   Future<List<Map<String, dynamic>>> reminders() async => _list(await _req('GET', '/api/knox-ms/memory/reminders'));
 
   Future<void> cancelReminder(Object id) => _req('DELETE', '/api/knox-ms/memory/reminders/$id');
 
   Future<Map<String, dynamic>> home() async => Map<String, dynamic>.from(await _req('GET', '/api/knox-ms/memory/home'));
+
+  Future<void> outcome(String callId, String signal) => _req('POST', '/api/knox-ms/calls/$callId/outcome', body: {'signal': signal});
+
+  Future<Map<String, dynamic>> changes(DateTime from) async =>
+      Map<String, dynamic>.from(await _req('GET', '/api/knox-ms/memory/changes', query: {'from': from.toUtc().toIso8601String().split('.').first + 'Z', 'limit': 50}));
+
+  Future<Map<String, dynamic>> belief(Object id, {DateTime? asOf}) async => Map<String, dynamic>.from(await _req('GET', '/api/knox-ms/memory/$id/belief',
+      query: {if (asOf != null) 'as_of': asOf.toUtc().toIso8601String().split('.').first + 'Z'}));
+
+  Future<String> exportJsonl() async {
+    try {
+      final r = await _dio.get('/api/knox-ms/memory/export', queryParameters: {'limit': 5000}, options: Options(responseType: ResponseType.plain));
+      return '${r.data}';
+    } on DioException catch (e) {
+      throw KnoxException('${e.message}', e.response?.statusCode);
+    }
+  }
+
+  Future<Map<String, dynamic>> importJsonl(String body, {bool dryRun = false}) async {
+    markLocalWrite();
+    return Map<String, dynamic>.from(await _req('POST', '/api/knox-ms/memory/import', body: body, query: {if (dryRun) 'dry_run': true}));
+  }
 }
