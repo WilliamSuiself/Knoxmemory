@@ -32,19 +32,29 @@ struct MemoriesSubTab {
   @State loading: boolean = false;
   private unsubscribe: (() => void) | null = null;
   private inited = false;
+  private lastSyncTick: number = 0;
 
   aboutToAppear(): void {
-    this.unsubscribe = this.store.subscribe(() => this.tick++);
+    this.lastSyncTick = this.store.syncTick;
+    this.unsubscribe = this.store.subscribe(() => {
+      this.tick++;
+      // Mirror Flutter's ref.listen(tickProvider): quietly refresh when the
+      // periodic cross-device sync bumped the tick.
+      if (this.inited && this.store.syncTick !== this.lastSyncTick) {
+        this.lastSyncTick = this.store.syncTick;
+        this.load(true);
+      }
+    });
   }
 
   aboutToDisappear(): void {
     this.unsubscribe?.();
   }
 
-  private async load(): Promise<void> {
+  private async load(quiet: boolean = false): Promise<void> {
     const client = this.store.client;
     if (!client) return;
-    this.loading = true;
+    if (!quiet) this.loading = true;
     try {
       this.items = await client.memories(this.scope);
       const authors = new Map<number, string>();
@@ -62,7 +72,7 @@ struct MemoriesSubTab {
     } catch (e) {
       this.getUIContext().getPromptAction().showToast({ message: e instanceof KnoxException ? e.message : `${e}`, duration: 2500 });
     } finally {
-      this.loading = false;
+      if (!quiet) this.loading = false;
     }
   }
 
@@ -171,15 +181,30 @@ struct ConflictsSubTab {
   private store: AppStore = AppStore.getInstance();
   @State items: JsonMap[] = [];
   @State loading: boolean = false;
+  @State tick: number = 0;
+  private unsubscribe: (() => void) | null = null;
+  private lastSyncTick: number = 0;
 
   aboutToAppear(): void {
+    this.lastSyncTick = this.store.syncTick;
+    this.unsubscribe = this.store.subscribe(() => {
+      this.tick++;
+      if (this.store.syncTick !== this.lastSyncTick) {
+        this.lastSyncTick = this.store.syncTick;
+        this.reload(true);
+      }
+    });
     this.reload();
   }
 
-  private async reload(): Promise<void> {
+  aboutToDisappear(): void {
+    this.unsubscribe?.();
+  }
+
+  private async reload(quiet: boolean = false): Promise<void> {
     const client = this.store.client;
     if (!client) return;
-    this.loading = true;
+    if (!quiet) this.loading = true;
     try {
       const out: JsonMap[] = [];
       for (const c of await client.conflicts()) {
@@ -264,15 +289,30 @@ struct RemindersSubTab {
   private store: AppStore = AppStore.getInstance();
   @State items: JsonMap[] = [];
   @State loading: boolean = false;
+  @State tick: number = 0;
+  private unsubscribe: (() => void) | null = null;
+  private lastSyncTick: number = 0;
 
   aboutToAppear(): void {
+    this.lastSyncTick = this.store.syncTick;
+    this.unsubscribe = this.store.subscribe(() => {
+      this.tick++;
+      if (this.store.syncTick !== this.lastSyncTick) {
+        this.lastSyncTick = this.store.syncTick;
+        this.reload(true);
+      }
+    });
     this.reload();
   }
 
-  private async reload(): Promise<void> {
+  aboutToDisappear(): void {
+    this.unsubscribe?.();
+  }
+
+  private async reload(quiet: boolean = false): Promise<void> {
     const client = this.store.client;
     if (!client) return;
-    this.loading = true;
+    if (!quiet) this.loading = true;
     try {
       this.items = await client.reminders();
     } catch (e) {

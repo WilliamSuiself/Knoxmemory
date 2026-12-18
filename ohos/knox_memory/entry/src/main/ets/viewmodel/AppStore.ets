@@ -1,11 +1,15 @@
 import { KnoxClient } from '../services/KnoxClient';
 import { getString, putString, remove } from '../services/PreferencesStore';
 import { idOf, JsonMap, PetMood, PetView, Settings } from '../model/Types';
+import { getLastWrite } from '../services/StateHooks';
 
 const KEY_API_KEY = 'key';
 const KEY_SPACE = 'space';
 const KEY_SESSION = 'session';
 const KEY_NAME = 'name';
+const KEY_ROLES = 'roles';
+const SYNC_INTERVAL_MS = 10_000;
+const SELF_WRITE_GRACE_S = 25;
 const SLEEP_AFTER_MS = 45_000;
 
 /**
@@ -28,10 +32,16 @@ export class AppStore {
   membersBySpace: Map<number, JsonMap[]> = new Map();
   pet: PetView = new PetView(PetMood.Standing, "Woof! I am Bern, your family's memory butler.");
 
+  /** Bumped on every auto-sync pass; memory tabs quietly reload when it changes. */
+  syncTick: number = 0;
+
   private _client: KnoxClient | null = null;
   private listeners: Array<() => void> = [];
   private sleepTimer: number | null = null;
   private petBackTimer: number | null = null;
+  private syncTimer: number | null = null;
+  private seenIds: Set<string> | null = null;
+  private seenScope: number | null = -2;
   private loaded = false;
 
   private constructor() {}
@@ -61,10 +71,75 @@ export class AppStore {
     this.settings.spaceId = spaceStr ? Number(spaceStr) : null;
     this.settings.sessionId = sid;
     this.settings.name = (await getString(KEY_NAME)) ?? '';
+    const rolesJson = await getString(KEY_ROLES);
+    if (rolesJson) {
+      try {
+        const parsed = JSON.parse(rolesJson) as Record<string, string>;
+        for (const k of Object.keys(parsed)) {
+          const id = Number(k);
+          if (Number.isFinite(id)) this.settings.roleNames.set(id, `${parsed[k]}`);
+        }
+      } catch (_) {
+        // ignore corrupt roles payload
+      }
+    }
     this.rebuildClient();
     this.armSleep();
     this.emit();
     if (this.client) await this.refreshSpaces();
+    this.startAutoSync();
+  }
+
+  // -------------------- auto-sync across devices --------------------
+  // Mirrors the Flutter Shell._sync(): every 10 seconds (and on tab switch /
+  // app resume) re-read the active scope's memories; when an id we have not
+  // seen appears — and it was not written by this device moments ago — the
+  // pet announces it.
+
+  private startAutoSync(): void {
+    if (this.syncTimer != null) return;
+    this.syncTimer = setInterval(() => { this.syncNow(); }, SYNC_INTERVAL_MS);
+  }
+
+  async syncNow(): Promise<void> {
+    const client = this._client;
+    if (!client) return;
+    this.syncTick++;
+    try {
+      await this.refreshSpaces();
+    } catch (_) {
+      // refreshSpaces already swallows errors
+    }
+    const scope = this.settings.spaceId;
+    try {
+      const items = await client.memories(scope, 50);
+      const ids = new Set<string>();
+      for (const m of items) {
+        const id = m['id'];
+        if (id != null) ids.add(`${id}`);
+      }
+      if (this.seenIds != null && this.seenScope === scope) {
+        let freshText: string | null = null;
+        for (const m of items) {
+          const id = m['id'];
+          if (id != null && !this.seenIds.has(`${id}`)) {
+            const content = m['content'];
+            freshText = content == null ? '' : `${content}`;
+            break;
+          }
+        }
+        const sinceWrite = (Date.now() - getLastWrite()) / 1000;
+        if (freshText != null && sinceWrite > SELF_WRITE_GRACE_S) {
+          const short = freshText.length > 60 ? `${freshText.substring(0, 60)}...` : freshText;
+          this.flash(PetMood.Notified, `New memory arrived: "${short}"`, 5);
+        }
+      }
+      this.seenIds = ids;
+      this.seenScope = scope;
+    } catch (_) {
+      // ignore transient sync errors, same as the Flutter version
+    }
+    this.emit();
   }
 
   get client(): KnoxClient | null {
@@ -85,6 +160,8 @@ export class AppStore {
     this.settings.apiKey = key;
     this.rebuildClient();
     this.spaces = [];
+    this.seenIds = null;
+    this.seenScope = -2;
     this.emit();
     if (this._client) await this.refreshSpaces();
   }
@@ -93,6 +170,20 @@ export class AppStore {
     const name = n.trim();
     await putString(KEY_NAME, name);
     this.settings.name = name;
+    this.emit();
+  }
+
+  /** Per-space display name override; empty string resets to the default name. */
+  async setRoleName(spaceId: number, n: string): Promise<void> {
+    const trimmed = n.trim();
+    if (trimmed.length === 0) {
+      this.settings.roleNames.delete(spaceId);
+    } else {
+      this.settings.roleNames.set(spaceId, trimmed);
+    }
+    const obj: Record<string, string> = {};
+    this.settings.roleNames.forEach((v: string, k: number) => { obj[`${k}`] = v; });
+    await putString(KEY_ROLES, JSON.stringify(obj));
     this.emit();
   }
 

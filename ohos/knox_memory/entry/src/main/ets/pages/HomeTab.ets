@@ -1,6 +1,8 @@
 import { AppStore } from '../viewmodel/AppStore';
 import { AppColors, AppSizes } from '../common/AppTheme';
 import { PetSprite } from '../components/PetSprite';
+import { NewContextDialog } from '../components/NewContextDialog';
+import { CtxInfo, infoOf, PRIVATE_INFO } from '../model/Contexts';
 import { ChatReply, idOf, JsonMap, KnoxException, Msg, PetMood, persona } from '../model/Types';
 
 @Component
@@ -12,14 +14,22 @@ export struct HomeTab {
   @State teach: boolean = false;
   @State toPrivate: boolean = false;
   @State busy: boolean = false;
-  @State showContextPicker: boolean = false;
   @State showNamePrompt: boolean = false;
   @State nameInput: string = '';
+  @State showRoleEditor: boolean = false;
+  @State roleInput: string = '';
   @State showWhy: boolean = false;
   @State whyText: string = '';
   private unsubscribe: (() => void) | null = null;
   private scroller: Scroller = new Scroller();
   private askedName = false;
+  /** Per-context chat history, keyed by spaceId (-1 = private), mirroring the
+   *  Flutter `_chats` map so switching contexts keeps each conversation. */
+  private chatCache: Map<number, Msg[]> = new Map();
+
+  private newContextController: CustomDialogController = new CustomDialogController({
+    builder: NewContextDialog({ onError: (msg: string) => this.toast(msg) }),
+  });
 
   aboutToAppear(): void {
     this.unsubscribe = this.store.subscribe(() => this.tick++);
@@ -37,6 +47,10 @@ export struct HomeTab {
     this.getUIContext().getPromptAction().showToast({ message: s, duration: 2500 });
   }
 
+  private spaceKey(): number {
+    return this.store.settings.spaceId ?? -1;
+  }
+
   /** `this.store.activeSpace` is nullable; avoid `?.[...]` (unsupported) by checking first. */
   private spaceName(fallback: string): string {
     const sp = this.store.activeSpace;
@@ -52,6 +66,26 @@ export struct HomeTab {
     return p == null ? undefined : `${p}`;
   }
 
+  private activeInfo(): CtxInfo {
+    return infoOf(this.store.activeSpace);
+  }
+
+  /** Switch context inline (chips), mirroring Flutter's _switchTo(): the chat
+   *  history is stashed per context, teach mode resets, and the pet greets
+   *  with the context-specific greeting. */
+  private async switchTo(id: number | null): Promise<void> {
+    if (id === this.store.settings.spaceId) return;
+    this.chatCache.set(this.spaceKey(), this.msgs);
+    await this.store.setSpace(id);
+    const cached = this.chatCache.get(id ?? -1);
+    this.msgs = cached ?? [];
+    this.teach = false;
+    const info = infoOf(this.store.activeSpace);
+    const role = this.store.settings.roleName;
+    const who = role.length === 0 ? 'friend' : role;
+    this.store.flash(PetMood.Notified, info.greeting.replace('{name}', who), 3);
+  }
+
   private async send(): Promise<void> {
     const text = this.input.trim();
     const client = this.store.client;
@@ -64,7 +98,7 @@ export struct HomeTab {
       if (this.teach) {
         this.store.hold(PetMood.Noting, 'Writing it down...');
         const shared = !this.toPrivate && s.spaceId != null;
-        const who = s.name.length === 0 ? 'Someone' : s.name;
+        const who = s.roleName.length === 0 ? 'Someone' : s.roleName;
         const r = await client.remember(shared ? `${who} said: ${text}` : text, shared ? s.spaceId : null);
         const action = r['action'] ?? r['write_action'];
         const where = shared ? `"${this.spaceName('shared space')}"` : 'my private memory';
@@ -79,7 +113,7 @@ export struct HomeTab {
         const messages: JsonMap[] = [];
         const sysMsg: JsonMap = {};
         sysMsg['role'] = 'system';
-        sysMsg['content'] = persona(s.name, this.store.activeSpace == null ? null : this.spaceName(''));
+        sysMsg['content'] = persona(s.roleName, this.store.activeSpace == null ? null : this.spaceName(''), this.activeInfo().tone);
         messages.push(sysMsg);
         for (const m of history) {
           const item: JsonMap = {};
@@ -99,6 +133,22 @@ export struct HomeTab {
       this.busy = false;
       this.msgs = this.msgs.slice();
       setTimeout((): void => { this.scroller.scrollEdge(Edge.Bottom); }, 80);
+    }
+  }
+
+  /** Pin an assistant answer into the shared context, mirroring Flutter's
+   *  _saveNote(): "<role> saved this note: <text>". */
+  private async saveNote(m: Msg): Promise<void> {
+    const client = this.store.client;
+    const s = this.store.settings;
+    if (!client || s.spaceId == null) return;
+    const who = s.roleName.length === 0 ? 'Someone' : s.roleName;
+    try {
+      this.store.hold(PetMood.Noting, 'Pinning that note...');
+      await client.remember(`${who} saved this note: ${m.text}`, s.spaceId);
+      this.store.flash(PetMood.Checking, `Saved to "${this.spaceName('')}".`, 2);
+    } catch (e) {
+      this.toast(e instanceof KnoxException ? e.message : `${e}`);
     }
   }
 
@@ -128,13 +178,26 @@ export struct HomeTab {
     return `${pad}${v}`;
   }
 
+  private openRoleEditor(): void {
+    const s = this.store.settings;
+    if (s.spaceId == null) {
+      // Private context: editing the default name, same as Flutter.
+      this.nameInput = s.name;
+      this.showNamePrompt = true;
+    } else {
+      this.roleInput = s.roleNames.get(s.spaceId) ?? '';
+      this.showRoleEditor = true;
+    }
+  }
+
   build() {
     Stack({ alignContent: Alignment.Bottom }) {
       // Invisible node whose key reads `tick` so this component re-renders on every
       // store.subscribe() emit, without remounting (and resetting) the real content below.
       Text('').width(0).height(0).opacity(this.tick >= 0 ? 0 : 0)
       Column() {
-        this.TopBar()
+        this.ContextChips()
+        this.ContextInfoRow()
         this.PetArea()
         this.ChatList()
         if (this.teach && this.store.settings.spaceId != null) this.SaveToRow()
@@ -142,33 +205,67 @@ export struct HomeTab {
       }
       .width('100%').height('100%')
 
-      if (this.showContextPicker) this.ContextSheet()
       if (this.showNamePrompt) this.NameSheet()
+      if (this.showRoleEditor) this.RoleSheet()
       if (this.showWhy) this.WhySheet()
     }
     .width('100%').height('100%')
   }
 
-  @Builder TopBar() {
+  /** Horizontal scrolling context chips, mirroring the Flutter chip row:
+   *  Private + one colored chip per space + a "+ New" creation chip. */
+  @Builder ContextChips() {
     Row() {
-      Row() {
-        Text(this.store.settings.spaceId == null ? '🔒' : '👪').fontSize(14)
-        Text(this.store.settings.spaceId == null ? 'Private memory' : this.spaceName(`Space #${this.store.settings.spaceId}`))
-          .fontSize(13).fontColor(AppColors.TEXT_PRIMARY).margin({ left: 6 })
+      Scroll() {
+        Row({ space: 8 }) {
+          this.CtxChip('Private', PRIVATE_INFO, this.store.settings.spaceId == null)
+          ForEach(this.store.spaces, (sp: JsonMap) => {
+            this.CtxChip(`${sp['name']}`, infoOf(sp), idOf(sp) === this.store.settings.spaceId, idOf(sp))
+          }, (sp: JsonMap) => `${idOf(sp)}`)
+          Text('+ New')
+            .fontSize(12)
+            .fontColor(AppColors.TEXT_SECONDARY)
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .backgroundColor(AppColors.SURFACE)
+            .borderRadius(14)
+            .onClick(() => this.newContextController.open())
+        }
+        .padding({ left: 12, right: 4, top: 8, bottom: 4 })
       }
-      .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-      .backgroundColor(AppColors.SURFACE)
-      .borderRadius(16)
-      .onClick(() => this.showContextPicker = true)
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .layoutWeight(1)
 
-      if (this.store.settings.name.length > 0) {
-        Text(`as ${this.store.settings.name}`).fontSize(11).fontColor(AppColors.TEXT_MUTED).margin({ left: 8 })
-      }
-      Blank()
       Text('🔑').fontSize(16).padding(8).onClick(() => this.store.setKey(''))
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 8 })
+  }
+
+  @Builder CtxChip(label: string, info: CtxInfo, selected: boolean, spaceId: number | null = null) {
+    Row() {
+      Text(info.icon).fontSize(12)
+      Text(label).fontSize(12).margin({ left: 4 })
+        .fontColor(selected ? Color.White : AppColors.TEXT_PRIMARY)
+        .maxLines(1)
+    }
+    .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+    .backgroundColor(selected ? info.color : AppColors.SURFACE)
+    .borderRadius(14)
+    .onClick(() => { this.switchTo(spaceId); })
+  }
+
+  /** Second row: typed icon + context name + editable per-context role name. */
+  @Builder ContextInfoRow() {
+    Row({ space: 4 }) {
+      Text(this.activeInfo().icon).fontSize(12)
+      Text(this.store.settings.spaceId == null ? 'Private' : this.spaceName(''))
+        .fontSize(12).fontWeight(FontWeight.Bold).fontColor(this.activeInfo().color)
+      Text(`as ${this.store.settings.roleName.length === 0 ? '...' : this.store.settings.roleName}  ✎`)
+        .fontSize(11).fontColor(AppColors.TEXT_SECONDARY).margin({ left: 6 })
+        .onClick(() => this.openRoleEditor())
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 2, bottom: 2 })
   }
 
   @Builder PetArea() {
@@ -183,6 +280,7 @@ export struct HomeTab {
           .padding({ left: 14, right: 14, top: 8, bottom: 8 })
           .backgroundColor(AppColors.SURFACE)
           .borderRadius(16)
+          .border({ width: 1.5, color: this.activeInfo().color })
           .margin({ left: 24, right: 24 })
           .position({ x: 0, y: 0 })
           .shadow({ radius: 6, color: '#1A000000' })
@@ -199,6 +297,11 @@ export struct HomeTab {
           Row() {
             Column() {
               Text(m.text).fontSize(14).fontColor(AppColors.TEXT_PRIMARY)
+              if (!m.mine && this.store.settings.spaceId != null && m.reply != null) {
+                Text('📌 Save to this context')
+                  .fontSize(11).fontColor(AppColors.ACCENT).margin({ top: 6 })
+                  .onClick(() => this.saveNote(m))
+              }
               if (m.reply && m.reply.injected.length > 0) {
                 Text(`🧠 Used ${m.reply.injected.length} memories · tap to see why`)
                   .fontSize(11).fontColor(AppColors.DANGER).margin({ top: 4 })
@@ -270,52 +373,6 @@ export struct HomeTab {
     .padding(10)
   }
 
-  @Builder ContextSheet() {
-    Column() {
-      Row() {
-        Text('Switch context').fontSize(16).fontWeight(FontWeight.Bold).fontColor(AppColors.TEXT_PRIMARY).layoutWeight(1)
-        Text('✕').fontSize(16).fontColor(AppColors.TEXT_SECONDARY).onClick(() => this.showContextPicker = false)
-      }.width('100%').padding(16)
-
-      List() {
-        ListItem() {
-          Row() {
-            Text('🔒').fontSize(16)
-            Text('Private memory only').fontSize(14).fontColor(AppColors.TEXT_PRIMARY).margin({ left: 10 })
-          }.width('100%').padding(14)
-        }
-        .onClick(async () => {
-          await this.store.setSpace(null);
-          this.showContextPicker = false;
-          this.store.say('Just us two now: only your private memory.');
-        })
-
-        ForEach(this.store.spaces, (sp: JsonMap) => {
-          ListItem() {
-            Row() {
-              Text('👪').fontSize(16)
-              Column() {
-                Text(`${sp['name']}`).fontSize(14).fontColor(AppColors.TEXT_PRIMARY)
-                Text(`${sp['role'] ?? ''}`).fontSize(11).fontColor(AppColors.TEXT_MUTED)
-              }.alignItems(HorizontalAlign.Start).margin({ left: 10 })
-            }.width('100%').padding(14)
-          }
-          .onClick(async () => {
-            await this.store.setSpace(idOf(sp));
-            this.showContextPicker = false;
-            this.store.say(`Switched to "${this.spaceName('')}". Only this context is shared.`);
-          })
-        }, (sp: JsonMap) => `${idOf(sp)}`)
-      }
-      .width('100%')
-    }
-    .width('100%')
-    .backgroundColor(AppColors.SURFACE)
-    .borderRadius({ topLeft: AppSizes.SHEET_RADIUS, topRight: AppSizes.SHEET_RADIUS })
-    .position({ x: 0, y: '40%' })
-    .height('60%')
-  }
-
   @Builder NameSheet() {
     Column() {
       Text('What should Bern call you?').fontSize(17).fontWeight(FontWeight.Bold).fontColor(AppColors.TEXT_PRIMARY).margin({ top: 20 })
@@ -326,6 +383,30 @@ export struct HomeTab {
         .onClick(async () => {
           if (this.nameInput.trim().length > 0) await this.store.setName(this.nameInput.trim());
           this.showNamePrompt = false;
+        })
+    }
+    .width('100%').padding({ bottom: 24 })
+    .backgroundColor(AppColors.SURFACE)
+    .borderRadius({ topLeft: AppSizes.SHEET_RADIUS, topRight: AppSizes.SHEET_RADIUS })
+    .position({ x: 0, y: '55%' })
+    .height('45%')
+  }
+
+  /** Per-space role name editor, mirroring Flutter's _editRole() dialog. */
+  @Builder RoleSheet() {
+    Column() {
+      Row() {
+        Text(`Your name in "${this.spaceName('this context')}"`).fontSize(16).fontWeight(FontWeight.Bold).fontColor(AppColors.TEXT_PRIMARY).layoutWeight(1)
+        Text('✕').fontSize(16).fontColor(AppColors.TEXT_SECONDARY).onClick(() => this.showRoleEditor = false)
+      }.width('100%').padding(16)
+      TextInput({ placeholder: 'e.g. Leo (PM). Empty = default name', text: this.roleInput })
+        .width('86%')
+        .onChange((v: string) => this.roleInput = v)
+      Button('OK').width('86%').margin({ top: 16 }).backgroundColor(AppColors.ACCENT).fontColor(Color.White)
+        .onClick(async () => {
+          const id = this.store.settings.spaceId;
+          if (id != null) await this.store.setRoleName(id, this.roleInput);
+          this.showRoleEditor = false;
         })
     }
     .width('100%').padding({ bottom: 24 })

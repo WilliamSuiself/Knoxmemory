@@ -1,3 +1,4 @@
+import { markLocalWrite } from './StateHooks';
 import { http } from '@kit.NetworkKit';
 import { KnoxException, ChatReply, JsonMap } from '../model/Types';
 
@@ -118,6 +119,7 @@ export class KnoxClient {
   }
 
   async remember(content: string, spaceId?: number | null, category?: string): Promise<JsonMap> {
+    markLocalWrite();
     const body: JsonMap = {};
     body['content'] = content;
     if (spaceId != null) body['space_id'] = spaceId;

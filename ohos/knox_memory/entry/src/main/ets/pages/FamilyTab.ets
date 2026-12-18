@@ -1,12 +1,8 @@
 import { AppStore } from '../viewmodel/AppStore';
 import { AppColors } from '../common/AppTheme';
 import { idOf, JsonMap, KnoxException, PetMood } from '../model/Types';
-
-function slug(s: string): string {
-  const base = s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-  const rnd = Math.floor(Math.random() * 0xffff).toString(16).padStart(4, '0');
-  return `${base.length === 0 ? 'ctx' : base}-${rnd}`;
-}
+import { infoOf } from '../model/Contexts';
+import { NewContextDialog } from '../components/NewContextDialog';
 
 @CustomDialog
 struct PromptDialog {
@@ -74,14 +70,19 @@ export struct FamilyTab {
   // threaded through plain fields read inside the deferred onOk/onPick closures.
   private invitingSpaceId: number = 0;
   private pendingUsername: string = '';
+  private roleEditSpaceId: number = 0;
 
   // Note: `controller` is auto-injected by the framework into any @CustomDialog
   // struct that declares a `controller?: CustomDialogController` field, so it
   // is not (and cannot be, self-reference) passed explicitly here.
   private createController: CustomDialogController = new CustomDialogController({
+    builder: NewContextDialog({ onError: (msg: string) => this.toast(msg) }),
+  });
+
+  private roleEditController: CustomDialogController = new CustomDialogController({
     builder: PromptDialog({
-      title: 'New context', hint: 'e.g. Our Home, Acme Corp, Project Atlas',
-      onOk: (name: string) => this.onCreateContext(name),
+      title: 'Your name in this context', hint: 'e.g. Leo (PM). Empty = default name',
+      onOk: (name: string) => this.onRoleNameEntered(name),
     }),
   });
 
@@ -120,18 +121,6 @@ export struct FamilyTab {
     this.createController.open();
   }
 
-  private async onCreateContext(name: string): Promise<void> {
-    try {
-      const s = await this.store.client!.createSpace(name, slug(name));
-      const id = idOf(s);
-      if (id != null) await this.store.setSpace(id);
-      await this.store.refreshSpaces();
-      this.store.flash(PetMood.ReminderSet, `"${name}" is ready! Invite people to join.`, 4);
-    } catch (e) {
-      this.toast(e instanceof KnoxException ? e.message : `${e}`);
-    }
-  }
-
   private invite(spaceId: number): void {
     this.invitingSpaceId = spaceId;
     this.inviteUsernameController.open();
@@ -152,6 +141,15 @@ export struct FamilyTab {
     } catch (e) {
       this.toast(e instanceof KnoxException ? e.message : `${e}`);
     }
+  }
+
+  private editRoleName(spaceId: number): void {
+    this.roleEditSpaceId = spaceId;
+    this.roleEditController.open();
+  }
+
+  private async onRoleNameEntered(name: string): Promise<void> {
+    if (this.roleEditSpaceId > 0) await this.store.setRoleName(this.roleEditSpaceId, name);
   }
 
   private setName(): void {
@@ -196,7 +194,7 @@ export struct FamilyTab {
             Text('No contexts yet. Tap "New context".').fontSize(13).fontColor(AppColors.TEXT_MUTED).margin({ top: 24 })
           }
 
-          ForEach(this.store.spaces, (sp: JsonMap) => SpaceCard({ space: sp, onInvite: (id: number) => this.invite(id) }), (sp: JsonMap) => `${idOf(sp)}`)
+          ForEach(this.store.spaces, (sp: JsonMap) => SpaceCard({ space: sp, onInvite: (id: number) => this.invite(id), onEditRole: (id: number) => this.editRoleName(id) }), (sp: JsonMap) => `${idOf(sp)}`)
         }
         .width('100%')
         .padding({ left: 12, right: 12, top: 12, bottom: 100 })
@@ -220,6 +218,7 @@ struct SpaceCard {
   private store: AppStore = AppStore.getInstance();
   space: JsonMap = {};
   onInvite: (id: number) => void = () => {};
+  onEditRole: (id: number) => void = () => {};
   @State members: JsonMap[] = [];
   @State loading: boolean = false;
 
@@ -238,6 +237,14 @@ struct SpaceCard {
     }
   }
 
+  private roleNameDisplay(): string {
+    const id = idOf(this.space);
+    const override = id != null ? this.store.settings.roleNames.get(id) : undefined;
+    if (override != null && override.length > 0) return override;
+    const def = this.store.settings.name;
+    return def.length === 0 ? '(default)' : `${def} (default)`;
+  }
+
   private async removeMember(userId: number): Promise<void> {
     const id = idOf(this.space);
     if (id == null) return;
@@ -248,7 +255,7 @@ struct SpaceCard {
   build() {
     Column() {
       Row() {
-        Text('👪').fontSize(16)
+        Text(infoOf(this.space).icon).fontSize(16)
         Column() {
           Text(`${this.space['name']}`).fontSize(14).fontColor(AppColors.TEXT_PRIMARY)
           Text(`My role: ${this.space['role'] ?? '-'}`).fontSize(11).fontColor(AppColors.TEXT_MUTED)
@@ -256,6 +263,15 @@ struct SpaceCard {
         Radio({ value: `${idOf(this.space)}`, group: 'space' }).checked(this.store.settings.spaceId === idOf(this.space))
           .onChange((checked: boolean) => { if (checked) this.store.setSpace(idOf(this.space)); })
       }.width('100%')
+
+      Row() {
+        Text('🎭').fontSize(13)
+        Text(`Your name here: ${this.roleNameDisplay()}`)
+          .fontSize(12).fontColor(AppColors.TEXT_SECONDARY).layoutWeight(1).margin({ left: 6 })
+        Text('✎').fontSize(12).fontColor(AppColors.TEXT_SECONDARY)
+      }
+      .width('100%').padding({ top: 8, bottom: 2 })
+      .onClick(() => { const id = idOf(this.space); if (id != null) this.onEditRole(id); })
 
       if (this.loading) Progress({ value: 0, total: 100, type: ProgressType.Linear }).width('100%').height(2).margin({ top: 8 })
 

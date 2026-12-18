@@ -50,6 +50,16 @@ export class Settings {
   spaceId: number | null = null;
   sessionId: string = '';
   name: string = '';
+  /** Per-space display name override, mirroring Flutter's roleNames map. */
+  roleNames: Map<number, string> = new Map();
+
+  get roleName(): string {
+    if (this.spaceId != null) {
+      const r = this.roleNames.get(this.spaceId);
+      if (r != null && r.length > 0) return r;
+    }
+    return this.name;
+  }
 }
 
 export class ChatReply {
@@ -106,11 +116,11 @@ export function textOf(m: JsonMap): string {
   return v == null ? '' : `${v}`;
 }
 
-export function persona(name: string, contextName: string | null): string {
+export function persona(name: string, contextName: string | null, tone: string = 'Be warm and caring, like a family butler.'): string {
   const who = name.length === 0 ? 'the user' : name;
   const ctx = contextName == null ? '' : `The current context is "${contextName}"; only use shared memories of this context. `;
   return `You are Bern, a Bernese mountain dog butler in a tuxedo, the shared memory pet of a family and its teams. ` +
-    `Be warm and concise, with an occasional woof. Answer only from memory; if you do not remember, say so honestly and never make things up. ` +
+    `Be concise, with an occasional woof. ${tone} Answer only from memory; if you do not remember, say so honestly and never make things up. ` +
     `The person talking to you right now is ${who}. "I", "me" and "my" always refer to ${who}. ` +
     `${ctx}` +
     `Memories written like "Anna said: ..." are statements by that person. Never attribute them to the person talking to you unless the name matches. ` +

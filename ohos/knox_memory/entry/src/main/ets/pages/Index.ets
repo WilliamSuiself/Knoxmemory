@@ -49,7 +49,7 @@ struct Index {
         .tabBar(this.tabBarItem('Family', '👪', 2))
     }
     .barPosition(BarPosition.End)
-    .onChange((i: number) => this.activeTab = i)
+    .onChange((i: number) => { this.activeTab = i; this.store.syncNow(); })
     .width('100%')
     .layoutWeight(1)
   }

@@ -1,6 +1,7 @@
 import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
+import { AppStore } from './viewmodel/AppStore';
 
 const TAG = 'Bern';
 
@@ -31,6 +32,8 @@ export default class EntryAbility extends UIAbility {
 
   onForeground(): void {
     hilog.info(0x0000, TAG, 'Ability onForeground');
+    // Mirror Flutter's didChangeAppLifecycleState(resumed) -> sync
+    AppStore.getInstance().syncNow();
   }
 
   onBackground(): void {

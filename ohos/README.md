@@ -19,13 +19,15 @@ ohos/knox_memory/
 │       │   ├── EntryAbility.ets    UIAbility, loads pages/Index
 │       │   ├── common/AppTheme.ets         colors/sizes (mirrors Material seed color)
 │       │   ├── model/Types.ets             PetMood, Settings, ChatReply, JsonMap, persona()
+│       │   ├── model/Contexts.ets          context types (family/work/project/brainstorm), mirrors contexts.dart
 │       │   ├── services/KnoxClient.ets      HTTP client for the Knox memory API (@kit.NetworkKit)
 │       │   ├── services/PreferencesStore.ets  KV wrapper (@kit.ArkData), mirrors SharedPreferences
 │       │   ├── viewmodel/AppStore.ets        single app-wide store + pub/sub (mirrors state.dart + pet.dart)
 │       │   ├── components/PetSprite.ets      numbered-PNG sprite animator (rawfile)
+│       │   ├── components/NewContextDialog.ets  typed context creation dialog (mirrors new_context.dart)
 │       │   └── pages/
 │       │       ├── Index.ets        entry page: API-key gate or the 3-tab Shell
-│       │       ├── HomeTab.ets       chat with Bern, teach mode, context picker, "why" explain sheet
+│       │       ├── HomeTab.ets       chat with Bern, teach mode, context chips, per-context roles, save-note
 │       │       ├── MemoryTab.ets     Memories / Conflicts / Reminders sub-tabs
 │       │       └── FamilyTab.ets     contexts (spaces), invite/roles, your name
 │       └── resources/rawfile/pet/<mood>/NN.png   copied from ../../assets/<mood>/
@@ -42,6 +44,10 @@ ohos/knox_memory/
 | Conflicts | `_ConflictTab` | `ConflictsSubTab` |
 | Reminders | `_ReminderTab` | `RemindersSubTab` |
 | Contexts (spaces), invite, roles | `screens/family_screen.dart` | `pages/FamilyTab.ets` |
+| Multi-context switching chips, typed contexts | `core/contexts.dart`, `screens/new_context.dart` | `model/Contexts.ets`, `components/NewContextDialog.ets` |
+| Per-context role names | `state.dart: roleNames` | `AppStore.setRoleName` (persisted as JSON) |
+| Auto-sync across devices (10s poll, resume/tab refresh, new-memory pet notification) | `main.dart: _ShellState._sync` | `AppStore.syncNow` + `EntryAbility.onForeground` |
+| Save-answer-to-context (📌) | `home_screen.dart: _saveNote` | `pages/HomeTab.ets: saveNote` |
 | Settings/session persistence | `shared_preferences` | `@kit.ArkData` `preferences` |
 | Knox HTTP client | `core/knox_client.dart` (dio) | `services/KnoxClient.ets` (`@kit.NetworkKit` `http`) |
 
