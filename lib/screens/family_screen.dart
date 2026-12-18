@@ -60,6 +60,7 @@ class _FamilyScreenState extends ConsumerState<FamilyScreen> {
       body: RefreshIndicator(
         onRefresh: () async => ref.invalidate(spacesProvider),
         child: spaces.when(
+          skipLoadingOnReload: true,
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (e, _) => ListView(children: [Padding(padding: const EdgeInsets.all(24), child: Text('$e'))]),
           data: (list) => ListView(padding: const EdgeInsets.only(bottom: 90), children: [
@@ -132,6 +133,7 @@ class _SpaceTile extends ConsumerWidget {
           },
         ),
         members.when(
+          skipLoadingOnReload: true,
           loading: () => const LinearProgressIndicator(),
           error: (e, _) => Text('$e'),
           data: (ms) => Wrap(spacing: 8, children: [

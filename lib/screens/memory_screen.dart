@@ -41,10 +41,10 @@ class _SearchTabState extends ConsumerState<_SearchTab> with _Toast, AutomaticKe
   @override
   bool get wantKeepAlive => true;
 
-  Future<void> _load() async {
+  Future<void> _load({bool quiet = false}) async {
     final client = ref.read(clientProvider);
     if (client == null) return;
-    setState(() => _loading = true);
+    if (!quiet) setState(() => _loading = true);
     try {
       final r = await client.memories(spaceId: _scope);
       var authors = <int, String>{};
@@ -61,7 +61,7 @@ class _SearchTabState extends ConsumerState<_SearchTab> with _Toast, AutomaticKe
     } on KnoxException catch (e) {
       toast(e.message);
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && !quiet) setState(() => _loading = false);
     }
   }
 
@@ -87,6 +87,9 @@ class _SearchTabState extends ConsumerState<_SearchTab> with _Toast, AutomaticKe
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    ref.listen(tickProvider, (_, __) {
+      if (_scopeInit) _load(quiet: true);
+    });
     final spaces = ref.watch(spacesProvider).value ?? const [];
     if (!_scopeInit) {
       _scopeInit = true;
@@ -200,13 +203,14 @@ class _ConflictTabState extends ConsumerState<_ConflictTab> with _Toast, Automat
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    ref.listen(tickProvider, (_, __) => _reload());
     return RefreshIndicator(
       onRefresh: () async => _reload(),
       child: FutureBuilder(
         future: _f,
         builder: (_, snap) {
-          if (snap.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
-          if (snap.hasError) return ListView(children: [Padding(padding: const EdgeInsets.all(24), child: Text('${snap.error}'))]);
+          if (snap.connectionState != ConnectionState.done && !snap.hasData) return const Center(child: CircularProgressIndicator());
+          if (snap.hasError && !snap.hasData) return ListView(children: [Padding(padding: const EdgeInsets.all(24), child: Text('${snap.error}'))]);
           final items = snap.data ?? [];
           if (items.isEmpty) return ListView(children: const [SizedBox(height: 120), Center(child: Text('No contradicting memories 🎉'))]);
           return ListView(children: [
@@ -285,14 +289,15 @@ class _ReminderTabState extends ConsumerState<_ReminderTab> with _Toast, Automat
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    ref.listen(tickProvider, (_, __) => _reload());
     return Scaffold(
       backgroundColor: Colors.transparent,
       floatingActionButton: FloatingActionButton.extended(onPressed: _add, icon: const Icon(Icons.alarm_add), label: const Text('New reminder')),
       body: FutureBuilder(
         future: _f,
         builder: (_, snap) {
-          if (snap.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
-          if (snap.hasError) return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('${snap.error}')));
+          if (snap.connectionState != ConnectionState.done && !snap.hasData) return const Center(child: CircularProgressIndicator());
+          if (snap.hasError && !snap.hasData) return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('${snap.error}')));
           final items = snap.data ?? [];
           if (items.isEmpty) return const Center(child: Text('No reminders yet'));
           return ListView(children: [

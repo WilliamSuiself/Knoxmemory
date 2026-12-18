@@ -1,8 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'core/knox_client.dart';
 import 'core/state.dart';
+import 'core/state_hooks.dart';
+import 'pet/pet.dart';
 import 'screens/family_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/memory_screen.dart';
@@ -34,8 +39,52 @@ class Shell extends ConsumerStatefulWidget {
   ConsumerState<Shell> createState() => _ShellState();
 }
 
-class _ShellState extends ConsumerState<Shell> {
+class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
   int _tab = 0;
+  Timer? _timer;
+  Set<Object>? _seen;
+  int? _seenScope = -2;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _timer = Timer.periodic(const Duration(seconds: 10), (_) => _sync());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _sync();
+  }
+
+  Future<void> _sync() async {
+    final client = ref.read(clientProvider);
+    if (client == null || !mounted) return;
+    ref.read(tickProvider.notifier).bump();
+    final scope = ref.read(settingsProvider).spaceId;
+    try {
+      final items = await client.memories(spaceId: scope, limit: 50);
+      final ids = items.map((m) => m['id'] as Object).toSet();
+      if (_seen != null && _seenScope == scope) {
+        final fresh = items.where((m) => !_seen!.contains(m['id'])).toList();
+        if (fresh.isNotEmpty && DateTime.now().difference(lastWrite).inSeconds > 25) {
+          final txt = '${fresh.first['content'] ?? ''}';
+          ref.read(petProvider.notifier).flash(PetMood.notified, bubble: 'New memory arrived: "${txt.length > 60 ? '${txt.substring(0, 60)}...' : txt}"', seconds: 5);
+        }
+      }
+      _seen = ids;
+      _seenScope = scope;
+    } on KnoxException {
+      // ignore transient sync errors
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -45,7 +94,10 @@ class _ShellState extends ConsumerState<Shell> {
       body: SafeArea(child: IndexedStack(index: _tab, children: const [HomeScreen(), MemoryScreen(), FamilyScreen()])),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
+        onDestinationSelected: (i) {
+          setState(() => _tab = i);
+          ref.read(tickProvider.notifier).bump();
+        },
         destinations: const [
           NavigationDestination(icon: Icon(Icons.pets), label: 'Bern'),
           NavigationDestination(icon: Icon(Icons.psychology_alt), label: 'Memory'),

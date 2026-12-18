@@ -1,6 +1,8 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
+import 'state_hooks.dart';
+
 class KnoxException implements Exception {
   KnoxException(this.message, [this.status]);
   final String message;
@@ -81,6 +83,7 @@ class KnoxClient {
   }
 
   Future<Map<String, dynamic>> remember(String content, {int? spaceId, String? category}) async {
+    markLocalWrite();
     final r = await _req('POST', '/api/knox-ms/memory/remember', body: {
       'content': content,
       if (spaceId != null) 'space_id': spaceId,

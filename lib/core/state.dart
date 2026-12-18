@@ -70,11 +70,23 @@ final clientProvider = Provider<KnoxClient?>((ref) {
   return k.isEmpty ? null : KnoxClient(k);
 });
 
-final spacesProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async => await ref.watch(clientProvider)?.spaces() ?? []);
+class TickController extends Notifier<int> {
+  @override
+  int build() => 0;
+  void bump() => state++;
+}
+
+final tickProvider = NotifierProvider<TickController, int>(TickController.new);
+
+final spacesProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+  ref.watch(tickProvider);
+  return await ref.watch(clientProvider)?.spaces() ?? [];
+});
 
 int? idOf(Map<String, dynamic> m) => switch (m['id']) { int i => i, String s => int.tryParse(s), _ => null };
 
 final membersProvider = FutureProvider.family<List<Map<String, dynamic>>, int>((ref, id) async {
+  ref.watch(tickProvider);
   final d = await ref.watch(clientProvider)!.space(id);
   final m = d['members'];
   return m is List ? m.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : [];
