@@ -37,15 +37,28 @@ class KnoxClient {
 
   final Dio _dio;
 
+  // Errors come back either as {"message": "..."} or, from the op-api layer,
+  // as {"error": {"message": "...", "type": "..."}}; unwrap both shapes.
+  String _errMsg(dynamic d) {
+    if (d is Map) {
+      final m = d['message'];
+      if (m is String && m.isNotEmpty) return m;
+      final e = d['error'];
+      if (e is Map && e['message'] is String) return e['message'] as String;
+      if (e is String && e.isNotEmpty) return e;
+    }
+    return '$d';
+  }
+
   Future<dynamic> _req(String method, String path, {Object? body, Map<String, dynamic>? query}) async {
     try {
       final r = await _dio.request(path, data: body, queryParameters: query, options: Options(method: method));
       final d = r.data;
-      if (d is Map && d['success'] == false) throw KnoxException('${d['message'] ?? d['error'] ?? 'Request failed'}', r.statusCode);
+      if (d is Map && d['success'] == false) throw KnoxException(_errMsg(d), r.statusCode);
       return d is Map && d.containsKey('data') ? d['data'] : d;
     } on DioException catch (e) {
       final d = e.response?.data;
-      final msg = d is Map ? '${d['message'] ?? d['error'] ?? d}' : '${e.message}';
+      final msg = d is Map ? _errMsg(d) : (e.message ?? 'Request failed');
       throw KnoxException(_friendly(e.response?.statusCode, msg), e.response?.statusCode);
     }
   }

@@ -31,6 +31,23 @@ function isJsonMap(v: Object | null): boolean {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
 
+/**
+ * Errors come back either as {"message": "..."} or, from the op-api layer,
+ * as {"error": {"message": "...", "type": "..."}}; unwrap both shapes so a
+ * nested error object does not get stringified as "[object Object]".
+ */
+function errMsg(m: JsonMap, fallback: string): string {
+  const msg = m['message'];
+  if (typeof msg === 'string' && msg.length > 0) return msg;
+  const err = m['error'];
+  if (isJsonMap(err)) {
+    const nested = (err as JsonMap)['message'];
+    if (typeof nested === 'string' && nested.length > 0) return nested;
+  }
+  if (typeof err === 'string' && err.length > 0) return err;
+  return fallback;
+}
+
 function asList(d: JsonValue | null, keys: string[] = ['results', 'items', 'memories', 'spaces', 'conflicts', 'reminders', 'members']): JsonMap[] {
   if (d == null) return [];
   if (Array.isArray(d)) {
@@ -75,12 +92,12 @@ export class KnoxClient {
       }
       if (response.responseCode < 200 || response.responseCode >= 300) {
         const m = isJsonMap(parsed) ? (parsed as JsonMap) : null;
-        const msg = m ? `${m['message'] ?? m['error'] ?? JSON.stringify(m)}` : `HTTP ${response.responseCode}`;
+        const msg = m ? errMsg(m, JSON.stringify(m)) : `HTTP ${response.responseCode}`;
         throw new KnoxException(friendly(response.responseCode, msg), response.responseCode);
       }
       if (isJsonMap(parsed) && (parsed as JsonMap)['success'] === false) {
         const m = parsed as JsonMap;
-        throw new KnoxException(friendly(response.responseCode, `${m['message'] ?? m['error'] ?? 'Request failed'}`), response.responseCode);
+        throw new KnoxException(friendly(response.responseCode, errMsg(m, 'Request failed')), response.responseCode);
       }
       if (isJsonMap(parsed) && (parsed as JsonMap)['data'] !== undefined) {
         return (parsed as JsonMap)['data'];
