@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -8,13 +10,19 @@ const _envKey = String.fromEnvironment('KNOX_API_KEY');
 final prefsProvider = Provider<SharedPreferences>((_) => throw UnimplementedError());
 
 class Settings {
-  const Settings({this.apiKey = '', this.spaceId, this.sessionId = '', this.name = ''});
+  const Settings({this.apiKey = '', this.spaceId, this.sessionId = '', this.name = '', this.roleNames = const {}});
   final String apiKey;
   final int? spaceId;
   final String sessionId;
   final String name;
-  Settings copyWith({String? apiKey, int? spaceId, bool clearSpace = false, String? name}) => Settings(
-      apiKey: apiKey ?? this.apiKey, spaceId: clearSpace ? null : (spaceId ?? this.spaceId), sessionId: sessionId, name: name ?? this.name);
+  final Map<int, String> roleNames;
+  String get roleName => roleNames[spaceId] ?? name;
+  Settings copyWith({String? apiKey, int? spaceId, bool clearSpace = false, String? name, Map<int, String>? roleNames}) => Settings(
+      apiKey: apiKey ?? this.apiKey,
+      spaceId: clearSpace ? null : (spaceId ?? this.spaceId),
+      sessionId: sessionId,
+      name: name ?? this.name,
+      roleNames: roleNames ?? this.roleNames);
 }
 
 class SettingsController extends Notifier<Settings> {
@@ -26,7 +34,9 @@ class SettingsController extends Notifier<Settings> {
       sid = 'pet-${DateTime.now().millisecondsSinceEpoch}';
       p.setString('session', sid);
     }
-    return Settings(apiKey: p.getString('key') ?? _envKey, spaceId: p.getInt('space'), sessionId: sid, name: p.getString('name') ?? '');
+    return Settings(apiKey: p.getString('key') ?? _envKey, spaceId: p.getInt('space'), sessionId: sid,
+        name: p.getString('name') ?? '',
+        roleNames: {for (final e in (jsonDecode(p.getString('roles') ?? '{}') as Map).entries) int.parse('${e.key}'): '${e.value}'});
   }
 
   void setKey(String k) {
@@ -37,6 +47,13 @@ class SettingsController extends Notifier<Settings> {
   void setName(String n) {
     ref.read(prefsProvider).setString('name', n.trim());
     state = state.copyWith(name: n.trim());
+  }
+
+  void setRoleName(int spaceId, String n) {
+    final m = {...state.roleNames};
+    n.trim().isEmpty ? m.remove(spaceId) : m[spaceId] = n.trim();
+    ref.read(prefsProvider).setString('roles', jsonEncode(m.map((k, v) => MapEntry('$k', v))));
+    state = state.copyWith(roleNames: m);
   }
 
   void setSpace(int? id) {

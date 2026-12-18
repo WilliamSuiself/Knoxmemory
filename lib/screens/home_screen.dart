@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/contexts.dart';
 import '../core/knox_client.dart';
 import '../core/state.dart';
 import '../pet/pet.dart';
+import 'new_context.dart';
 
 class Msg {
   Msg(this.mine, this.text, {this.reply});
@@ -12,8 +14,8 @@ class Msg {
   final ChatReply? reply;
 }
 
-String _persona(String name, String? context) => 'You are Bern, a Bernese mountain dog butler in a tuxedo, the shared memory pet of a family and its teams. '
-    'Be warm and concise, with an occasional woof. Answer only from memory; if you do not remember, say so honestly and never make things up. '
+String _persona(String name, String? context, String tone) => 'You are Bern, a Bernese mountain dog butler in a tuxedo, the shared memory pet of a family and its teams. '
+    'Be concise, with an occasional woof. $tone Answer only from memory; if you do not remember, say so honestly and never make things up. '
     'The person talking to you right now is ${name.isEmpty ? 'the user' : name}. "I", "me" and "my" always refer to ${name.isEmpty ? 'the user' : name}. '
     '${context == null ? '' : 'The current context is "$context"; only use shared memories of this context. '}'
     'Memories written like "Anna said: ..." are statements by that person. Never attribute them to the person talking to you unless the name matches. '
@@ -29,7 +31,8 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   final _c = TextEditingController();
   final _scroll = ScrollController();
-  final _msgs = <Msg>[];
+  final _chats = <int, List<Msg>>{};
+  List<Msg> get _msgs => _chats.putIfAbsent(ref.read(settingsProvider).spaceId ?? -1, () => []);
   bool _teach = false;
   bool _toPrivate = false;
   bool _askedName = false;
@@ -66,30 +69,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final pet = ref.read(petProvider.notifier);
     final s = ref.read(settingsProvider);
     final ctx = ref.read(activeSpaceProvider);
+    final msgs = _msgs;
     _c.clear();
     setState(() {
-      _msgs.add(Msg(true, text));
+      msgs.add(Msg(true, text));
       _busy = true;
     });
     try {
       if (_teach) {
         pet.hold(PetMood.noting, 'Writing it down...');
         final shared = !_toPrivate && s.spaceId != null;
-        final who = s.name.isEmpty ? 'Someone' : s.name;
+        final who = s.roleName.isEmpty ? 'Someone' : s.roleName;
         final r = await client.remember(shared ? '$who said: $text' : text, spaceId: shared ? s.spaceId : null);
         final action = r['action'] ?? r['write_action'];
         final where = shared ? '"${ref.read(activeSpaceProvider)?['name'] ?? 'shared space'}"' : 'my private memory';
         final contested = r['contested'];
-        setState(() => _msgs.add(Msg(false, 'Got it (saved to $where${action != null ? ' · $action' : ''}).${contested is List && contested.isNotEmpty ? '\nThis differs from what another member said. I put both in Memory > Conflicts so the admin can decide.' : ''}')));
+        setState(() => msgs.add(Msg(false, 'Got it (saved to $where${action != null ? ' · $action' : ''}).${contested is List && contested.isNotEmpty ? '\nThis differs from what another member said. I put both in Memory > Conflicts so the admin can decide.' : ''}')));
         pet.flash(PetMood.checking, bubble: 'Woof! Saved to $where.', seconds: 2);
       } else {
         pet.hold(PetMood.thinking, 'Let me think...');
-        final history = _msgs.where((m) => m.text.isNotEmpty).toList().reversed.take(8).toList().reversed;
+        final history = msgs.where((m) => m.text.isNotEmpty).toList().reversed.take(8).toList().reversed;
         final r = await client.chat([
-          {'role': 'system', 'content': _persona(s.name, ctx?['name'] as String?)},
+          {'role': 'system', 'content': _persona(s.roleName, ctx?['name'] as String?, infoOf(ctx).tone)},
           for (final m in history) {'role': m.mine ? 'user' : 'assistant', 'content': m.text},
         ], sessionId: '${s.sessionId}-${s.spaceId ?? 'private'}', projectId: ctx?['project_id'] as String?);
-        setState(() => _msgs.add(Msg(false, r.text, reply: r)));
+        setState(() => msgs.add(Msg(false, r.text, reply: r)));
         pet.flash(r.injected.isNotEmpty ? PetMood.reading : PetMood.standing, bubble: r.text, seconds: 2);
       }
     } on KnoxException catch (e) {
@@ -103,27 +107,42 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
-  Future<void> _pickContext() async {
-    final spaces = ref.read(spacesProvider).value ?? const [];
-    final cur = ref.read(settingsProvider).spaceId;
-    await showModalBottomSheet(
+  void _switchTo(int? id) {
+    ref.read(settingsProvider.notifier).setSpace(id);
+    setState(() => _teach = false);
+    final st = ref.read(settingsProvider);
+    final info = infoOf(ref.read(activeSpaceProvider));
+    ref.read(petProvider.notifier).flash(PetMood.notified, bubble: info.greeting.replaceAll('{name}', st.roleName.isEmpty ? 'friend' : st.roleName), seconds: 3);
+  }
+
+  Future<void> _editRole() async {
+    final st = ref.read(settingsProvider);
+    final id = st.spaceId;
+    if (id == null) return;
+    final c = TextEditingController(text: st.roleNames[id] ?? '');
+    final n = await showDialog<String>(
       context: context,
-      builder: (c) => SafeArea(
-        child: ListView(shrinkWrap: true, children: [
-          const Padding(padding: EdgeInsets.all(16), child: Text('Switch context', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18))),
-          ListTile(leading: const Icon(Icons.lock), title: const Text('Private memory only'), selected: cur == null, onTap: () {
-            ref.read(settingsProvider.notifier).setSpace(null);
-            Navigator.pop(c);
-          }),
-          for (final sp in spaces)
-            ListTile(leading: const Icon(Icons.groups), title: Text('${sp['name']}'), subtitle: Text('${sp['role'] ?? ''}'), selected: idOf(sp) == cur, onTap: () {
-              ref.read(settingsProvider.notifier).setSpace(idOf(sp));
-              Navigator.pop(c);
-            }),
-        ]),
+      builder: (d) => AlertDialog(
+        title: Text('Your name in "${ref.read(activeSpaceProvider)?['name']}"'),
+        content: TextField(controller: c, autofocus: true, decoration: const InputDecoration(hintText: 'e.g. Leo (PM). Empty = default name')),
+        actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(d, c.text.trim()), child: const Text('OK'))],
       ),
     );
-    ref.read(petProvider.notifier).say(ref.read(settingsProvider).spaceId == null ? 'Just us two now: only your private memory.' : 'Switched to "${ref.read(activeSpaceProvider)?['name']}". Only this context is shared.');
+    if (n != null) ref.read(settingsProvider.notifier).setRoleName(id, n);
+  }
+
+  Future<void> _saveNote(Msg m) async {
+    final st = ref.read(settingsProvider);
+    final client = ref.read(clientProvider);
+    if (client == null || st.spaceId == null) return;
+    final who = st.roleName.isEmpty ? 'Someone' : st.roleName;
+    try {
+      ref.read(petProvider.notifier).hold(PetMood.noting, 'Pinning that note...');
+      await client.remember('$who saved this note: ${m.text}', spaceId: st.spaceId);
+      ref.read(petProvider.notifier).flash(PetMood.checking, bubble: 'Saved to "${ref.read(activeSpaceProvider)?['name']}".', seconds: 2);
+    } on KnoxException catch (e) {
+      _toast(e.message);
+    }
   }
 
   Future<void> _why(ChatReply r) async {
@@ -160,26 +179,50 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return '$pad$v';
   }
 
+  Widget _ctxChip(Map<String, dynamic>? sp, CtxInfo i, bool selected, VoidCallback onTap) => Padding(
+        padding: const EdgeInsets.only(right: 8),
+        child: ChoiceChip(
+          avatar: Icon(i.icon, size: 16, color: selected ? Colors.white : i.color),
+          label: Text(sp == null ? 'Private' : '${sp['name']}', style: TextStyle(color: selected ? Colors.white : null)),
+          selected: selected,
+          selectedColor: i.color,
+          showCheckmark: false,
+          onSelected: (_) => onTap(),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final pet = ref.watch(petProvider);
-    final space = ref.watch(settingsProvider.select((s) => s.spaceId));
+    final st = ref.watch(settingsProvider);
+    final space = st.spaceId;
+    final info = infoOf(ref.watch(activeSpaceProvider));
     final kb = MediaQuery.of(context).viewInsets.bottom > 0;
     return Column(children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      SizedBox(
+        height: 52,
         child: Row(children: [
-          ActionChip(
-            avatar: Icon(space == null ? Icons.lock : Icons.groups, size: 16),
-            label: Text(space == null ? 'Private memory' : '${ref.watch(activeSpaceProvider)?['name'] ?? 'Space #$space'}'),
-            onPressed: _pickContext,
+          Expanded(
+            child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(12, 8, 4, 4), children: [
+              _ctxChip(null, privateInfo, space == null, () => _switchTo(null)),
+              for (final sp in ref.watch(spacesProvider).value ?? const <Map<String, dynamic>>[])
+                _ctxChip(sp, infoOf(sp), idOf(sp) == space, () => _switchTo(idOf(sp))),
+              Padding(padding: const EdgeInsets.only(right: 8), child: ActionChip(avatar: const Icon(Icons.add, size: 16), label: const Text('New'), onPressed: () => showNewContextDialog(context, ref))),
+            ]),
           ),
-          if (ref.watch(settingsProvider.select((s) => s.name)).isNotEmpty) Padding(padding: const EdgeInsets.only(left: 8), child: Text('as ${ref.watch(settingsProvider).name}', style: const TextStyle(fontSize: 12))),
-          const Spacer(),
-          IconButton(
-            tooltip: 'Change API key',
-            icon: const Icon(Icons.key),
-            onPressed: () => ref.read(settingsProvider.notifier).setKey(''),
+          IconButton(tooltip: 'Change API key', icon: const Icon(Icons.key), onPressed: () => ref.read(settingsProvider.notifier).setKey('')),
+        ]),
+      ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Row(children: [
+          Icon(info.icon, size: 14, color: info.color),
+          const SizedBox(width: 4),
+          Text(space == null ? 'Private' : '${ref.watch(activeSpaceProvider)?['name'] ?? ''}', style: TextStyle(fontSize: 12, color: info.color, fontWeight: FontWeight.bold)),
+          const SizedBox(width: 8),
+          InkWell(
+            onTap: space == null ? () => ref.read(settingsProvider.notifier).setName('') : _editRole,
+            child: Text('as ${st.roleName.isEmpty ? '...' : st.roleName}  ✎', style: const TextStyle(fontSize: 12)),
           ),
         ]),
       ),
@@ -194,7 +237,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               right: 24,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), boxShadow: const [BoxShadow(blurRadius: 6, color: Colors.black12)]),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: info.color, width: 1.5), boxShadow: const [BoxShadow(blurRadius: 6, color: Colors.black12)]),
                 child: Text(pet.bubble!, maxLines: 3, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center),
               ),
             ),
@@ -216,6 +259,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 decoration: BoxDecoration(color: m.mine ? const Color(0xFFFFD98A) : Colors.white, borderRadius: BorderRadius.circular(14)),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   SelectableText(m.text),
+                  if (!m.mine && space != null && m.reply != null)
+                    InkWell(
+                      onTap: () => _saveNote(m),
+                      child: const Padding(padding: EdgeInsets.only(top: 6), child: Text('📌 Save to this context', style: TextStyle(fontSize: 12, color: Colors.brown))),
+                    ),
                   if (m.reply != null && m.reply!.injected.isNotEmpty)
                     InkWell(
                       onTap: () => _why(m.reply!),

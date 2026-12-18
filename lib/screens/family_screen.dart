@@ -1,17 +1,11 @@
-import 'dart:math';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/contexts.dart';
 import '../core/knox_client.dart';
 import '../core/state.dart';
 import '../pet/pet.dart';
-
-String _slug(String s) {
-  final base = s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-').replaceAll(RegExp(r'^-+|-+$'), '');
-  final rnd = Random().nextInt(0xffff).toRadixString(16).padLeft(4, '0');
-  return '${base.isEmpty ? 'ctx' : base}-$rnd';
-}
+import 'new_context.dart';
 
 class FamilyScreen extends ConsumerStatefulWidget {
   const FamilyScreen({super.key});
@@ -32,20 +26,6 @@ class _FamilyScreenState extends ConsumerState<FamilyScreen> {
         actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(d, c.text.trim()), child: const Text('OK'))],
       ),
     );
-  }
-
-  Future<void> _create() async {
-    final name = await _ask('New context', 'e.g. Our Home, Acme Corp, Project Atlas');
-    if (name == null || name.isEmpty) return;
-    try {
-      final s = await ref.read(clientProvider)!.createSpace(name, _slug(name));
-      final id = idOf(s);
-      if (id != null) ref.read(settingsProvider.notifier).setSpace(id);
-      ref.invalidate(spacesProvider);
-      ref.read(petProvider.notifier).flash(PetMood.reminderSet, bubble: '"$name" is ready! Invite people to join.', seconds: 4);
-    } on KnoxException catch (e) {
-      _toast(e.message);
-    }
   }
 
   Future<void> _invite(int spaceId) async {
@@ -76,7 +56,7 @@ class _FamilyScreenState extends ConsumerState<FamilyScreen> {
     final name = ref.watch(settingsProvider.select((s) => s.name));
     return Scaffold(
       backgroundColor: Colors.transparent,
-      floatingActionButton: FloatingActionButton.extended(onPressed: _create, icon: const Icon(Icons.add_home), label: const Text('New context')),
+      floatingActionButton: FloatingActionButton.extended(onPressed: () => showNewContextDialog(context, ref), icon: const Icon(Icons.add_home), label: const Text('New context')),
       body: RefreshIndicator(
         onRefresh: () async => ref.invalidate(spacesProvider),
         child: spaces.when(
@@ -131,7 +111,25 @@ class _SpaceTile extends ConsumerWidget {
           value: id,
           title: Text('${space['name']}'),
           subtitle: Text('My role: ${space['role'] ?? '-'}'),
-          secondary: const Icon(Icons.groups),
+          secondary: Icon(infoOf(space).icon, color: infoOf(space).color),
+        ),
+        ListTile(
+          dense: true,
+          leading: const Icon(Icons.theater_comedy, size: 18),
+          title: Text('Your name here: ${ref.watch(settingsProvider).roleNames[id] ?? '${ref.watch(settingsProvider).name} (default)'}'),
+          trailing: const Icon(Icons.edit, size: 16),
+          onTap: () async {
+            final c = TextEditingController(text: ref.read(settingsProvider).roleNames[id] ?? '');
+            final n = await showDialog<String>(
+              context: context,
+              builder: (d) => AlertDialog(
+                title: Text('Your name in "${space['name']}"'),
+                content: TextField(controller: c, autofocus: true, decoration: const InputDecoration(hintText: 'e.g. Leo (PM). Empty = default name')),
+                actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(d, c.text.trim()), child: const Text('OK'))],
+              ),
+            );
+            if (n != null) ref.read(settingsProvider.notifier).setRoleName(id, n);
+          },
         ),
         members.when(
           loading: () => const LinearProgressIndicator(),

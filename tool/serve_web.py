@@ -25,11 +25,14 @@ class Handler(SimpleHTTPRequestHandler):
                 req.add_header(h, self.headers[h])
         try:
             r = urllib.request.urlopen(req, timeout=120)
+            status, ctype, data = r.status, r.headers.get("content-type", "application/json"), r.read()
         except urllib.error.HTTPError as e:
-            r = e
-        data = r.read()
-        self.send_response(r.status if hasattr(r, "status") else r.code)
-        self.send_header("content-type", r.headers.get("content-type", "application/json"))
+            status, ctype, data = e.code, e.headers.get("content-type", "application/json"), e.read()
+        except Exception as e:
+            status, ctype = 502, "application/json"
+            data = ('{"error":{"message":"Proxy could not reach api.knox.chat: %s"}}' % str(e).replace('"', "'")).encode()
+        self.send_response(status)
+        self.send_header("content-type", ctype)
         self.send_header("content-length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -49,4 +52,6 @@ class Handler(SimpleHTTPRequestHandler):
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
     print(f"Bern web: http://localhost:{port}  (also reachable on your LAN)")
-    ThreadingHTTPServer(("0.0.0.0", port), partial(Handler, directory=ROOT)).serve_forever()
+    srv = ThreadingHTTPServer(("0.0.0.0", port), partial(Handler, directory=ROOT))
+    srv.daemon_threads = True
+    srv.serve_forever()
