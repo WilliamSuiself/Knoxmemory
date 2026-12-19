@@ -268,26 +268,30 @@ export struct HomeTab {
     .padding({ left: 16, right: 16, top: 2, bottom: 2 })
   }
 
+  // Compact row layout: small pet icon on the left, bubble text beside it,
+  // so the animation no longer squeezes the conversation off the screen.
   @Builder PetArea() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      PetSprite({ mood: this.store.pet.mood, spriteSize: 220 })
+    Row() {
+      PetSprite({ mood: this.store.pet.mood, spriteSize: 48 })
+        .margin({ left: 12, right: 10 })
       if (this.store.pet.bubble) {
         Text(this.store.pet.bubble)
-          .fontSize(14)
-          .maxLines(3)
+          .fontSize(13)
+          .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .textAlign(TextAlign.Center)
-          .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
           .backgroundColor(AppColors.SURFACE)
-          .borderRadius(16)
-          .border({ width: 1.5, color: this.activeInfo().color })
-          .margin({ left: 24, right: 24 })
-          .position({ x: 0, y: 0 })
-          .shadow({ radius: 6, color: '#1A000000' })
+          .borderRadius(14)
+          .border({ width: 1.2, color: this.activeInfo().color })
+          .layoutWeight(1)
+          .shadow({ radius: 4, color: '#1A000000' })
+      } else {
+        Blank().layoutWeight(1)
       }
     }
     .width('100%')
-    .height(230)
+    .height(56)
+    .padding({ right: 12 })
   }
 
   @Builder ChatList() {
