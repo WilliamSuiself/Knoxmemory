@@ -1,3 +1,4 @@
+import { KeyboardAvoidMode } from '@kit.ArkUI';
 import { AppStore } from '../viewmodel/AppStore';
 import { AppColors } from '../common/AppTheme';
 import { HomeTab } from './HomeTab';
@@ -14,6 +15,11 @@ struct Index {
   private unsubscribe: (() => void) | null = null;
 
   aboutToAppear(): void {
+    // Default keyboard avoidance is OFFSET, which slides the whole page up and
+    // pushes the chat under the status bar leaving a blank gap. RESIZE shrinks
+    // the window instead, so the input bar sits on top of the keyboard and the
+    // chat list simply compresses.
+    this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
     this.unsubscribe = this.store.subscribe(() => {
       this.hasKey = this.store.settings.apiKey.length > 0;
     });

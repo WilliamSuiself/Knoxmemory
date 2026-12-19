@@ -365,6 +365,11 @@ export struct HomeTab {
         .borderRadius(20)
         .onChange((v: string) => this.input = v)
         .onSubmit(() => this.send())
+        .onFocus((): void => {
+          // Keyboard opening resizes the window (KeyboardAvoidMode.RESIZE) and
+          // the compressed list can land mid-conversation; re-pin to the latest.
+          setTimeout((): void => { this.scroller.scrollEdge(Edge.Bottom); }, 350);
+        })
       Text(this.busy ? '…' : '➤')
         .fontSize(18)
         .fontColor(Color.White)
