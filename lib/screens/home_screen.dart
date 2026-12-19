@@ -256,20 +256,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ]),
       ),
       SizedBox(
-        height: kb ? 130 : 250,
-        child: Stack(alignment: Alignment.bottomCenter, children: [
-          PetSprite(size: kb ? 110 : 230),
+        height: kb ? 48 : 56,
+        child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+          const SizedBox(width: 12),
+          PetSprite(size: kb ? 40 : 48),
+          const SizedBox(width: 10),
           if (pet.bubble != null)
-            Positioned(
-              top: 0,
-              left: 24,
-              right: 24,
+            Expanded(
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: info.color, width: 1.5), boxShadow: const [BoxShadow(blurRadius: 6, color: Colors.black12)]),
-                child: Text(pet.bubble!, maxLines: 3, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: info.color, width: 1.2), boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black12)]),
+                child: Text(pet.bubble!, maxLines: 2, overflow: TextOverflow.ellipsis),
               ),
             ),
+          const SizedBox(width: 12),
         ]),
       ),
       Expanded(
